@@ -274,6 +274,72 @@ def gen_burst(locate: int = 1, symbol: str = "AAPL") -> List[bytes]:
     return msgs
 
 
+def gen_fuzz(seed: int = 9001, locate: int = 1, symbol: str = "AAPL", num_events: int = 2000) -> List[bytes]:
+    """Generate constrained-random stress stream with collisions, unknown refs, and crosses."""
+    rng = random.Random(seed)
+    msgs: List[bytes] = []
+    ts = 34_200_000_000_000
+    next_ref = 1
+    match_num = 90000
+    active: Dict[int, Tuple[bytes, int, int]] = {}
+    mid = 1_500_000
+
+    for step in range(num_events):
+        ts += rng.randint(10, 500)
+        # Inject unknown-order deletes/cancels 5% of the time to test miss safety
+        if step % 20 == 0 and step > 0:
+            msgs.append(msg_delete(locate, ts, 99_999_000 + step))
+            continue
+
+        # Inject deliberate hash-colliding order_refs (set 0: (k << 9) | k) periodically
+        if len(active) < 10 or rng.random() < 0.35:
+            side = rng.choice([b"B", b"S"])
+            offset = rng.randint(-3, 5) * 100
+            px = (mid + offset) if side == b"B" else (mid - offset)
+            qty = rng.choice([25, 50, 100, 250])
+            if step % 7 == 0:
+                ref = (static_cast_k := (next_ref & 0x3F))
+                ref = (static_cast_k << 9) | static_cast_k
+                if ref in active or ref == 0:
+                    ref = next_ref
+            else:
+                ref = next_ref
+            next_ref += 1
+            msgs.append(msg_add(locate, ts, ref, side, qty, symbol, px))
+            active[ref] = (side, px, qty)
+        else:
+            ref = rng.choice(list(active.keys()))
+            side, px, qty = active[ref]
+            op = rng.choices(["E", "X", "D", "U"], weights=[25, 25, 25, 25])[0]
+            if op == "E":
+                eq = qty if rng.random() < 0.5 else max(1, qty // 2)
+                msgs.append(msg_exec(locate, ts, ref, eq, match_num))
+                match_num += 1
+                if eq >= qty:
+                    del active[ref]
+                else:
+                    active[ref] = (side, px, qty - eq)
+            elif op == "X":
+                cq = qty if rng.random() < 0.5 else max(1, qty // 2)
+                msgs.append(msg_cancel(locate, ts, ref, cq))
+                if cq >= qty:
+                    del active[ref]
+                else:
+                    active[ref] = (side, px, qty - cq)
+            elif op == "D":
+                msgs.append(msg_delete(locate, ts, ref))
+                del active[ref]
+            else:
+                new_ref = next_ref
+                next_ref += 1
+                new_px = max(100_000, px + rng.choice([-200, -100, 0, 100, 200]))
+                new_qty = rng.choice([50, 100, 150])
+                msgs.append(msg_replace(locate, ts, ref, new_ref, new_qty, new_px))
+                del active[ref]
+                active[new_ref] = (side, new_px, new_qty)
+    return msgs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate ITCH 5.0 binary tick streams.")
     parser.add_argument(
@@ -283,7 +349,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--scenario",
-        choices=["all", "normal", "crossed", "burst", "bench"],
+        choices=["all", "normal", "crossed", "burst", "bench", "fuzz"],
         default="all",
         help="Which scenario stream(s) to generate",
     )
@@ -311,6 +377,12 @@ def main() -> None:
     if args.scenario in ("all", "bench"):
         p = os.path.join(args.out_dir, "bench.itch")
         msgs = gen_normal(seed=1337, num_events=args.bench_count)
+        write_framed_stream(p, msgs)
+        print(f"Generated {p} ({len(msgs)} messages)")
+
+    if args.scenario in ("all", "fuzz"):
+        p = os.path.join(args.out_dir, "fuzz.itch")
+        msgs = gen_fuzz(seed=9001, num_events=2000)
         write_framed_stream(p, msgs)
         print(f"Generated {p} ({len(msgs)} messages)")
 
