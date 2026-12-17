@@ -40,13 +40,13 @@ Designed for ultra-low-latency electronic trading (HFT/Quant) workflows, the eng
    - **Parallel-Sorted L2 Price Levels** (internal depth 32 levels/side, Top-5 exposed downstream) supporting single-cycle level insertion, aggregation, reduction, and shift-compaction.
    - Deterministic latency: **1 clock cycle** with cut-through prefetch (`A`/`F`/`E`), **2 clock cycles** for `D`/`X`/`Replace`.
 
-3. **`mm_strategy.sv` — Fixed-Point Market-Making Quoting Engine**
-   - **Zero floating-point**: prices in integer $10^{-4}$ USD ITCH units; inventory skew in **Q8.8 fixed-point**:
+3. **`mm_strategy.sv` — Fixed-Point Market-Making & L2 OBI Alpha Engine**
+   - **Zero floating-point, 0-cycle combinational Bid fast-path** into `risk_gate` (delivering **3-cycle / 9.60 ns @ 312.5 MHz** total Tick-to-Trade).
+   - **Fixed-Point Inventory Skew + L2 Order Book Imbalance (OBI) Alpha** (32-entry reciprocal LUT, zero dividers):
      $$\text{mid} = \lfloor (\text{best\_bid} + \text{best\_ask}) / 2 \rfloor$$
-     $$\text{skew} = (\text{net\_position} \times \text{cfg\_skew\_q8}) \ggg 8$$
-     $$\text{quote\_bid} = \text{mid} - \text{half\_spread} - \text{skew}, \quad \text{quote\_ask} = \text{mid} + \text{half\_spread} - \text{skew}$$
+     $$\text{inv\_skew} = (\text{net\_position} \times \text{cfg\_skew\_q8}) \ggg 8, \quad \text{obi\_skew} = (\text{OBI}_{q8} \times \text{cfg\_obi\_weight\_q8}) \ggg 8$$
+     $$\text{quote\_bid} = \text{mid} - \text{half\_spread} - \text{inv\_skew} + \text{obi\_skew}, \quad \text{quote\_ask} = \text{mid} + \text{half\_spread} - \text{inv\_skew} + \text{obi\_skew}$$
    - Suppresses quoting on one-sided, locked, or crossed books (`best_bid >= best_ask`), resets quote-dedup state while crossed, and resumes immediately upon uncrossing.
-   - Serializes Bid + Ask `order_intent_t` pairs back-to-back in **1 clock cycle** latency.
 
 4. **`risk_gate.sv` — Hard Pre-Trade Risk Gate & OUCH 5.0 Serializer**
    - Evaluates 4 deterministic hardware checks in **1 clock cycle** before releasing any order:
@@ -74,10 +74,10 @@ Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages**
 | **Parser Latency** (`in_last` → `parsed_valid`) | 1 cyc | 4.00 ns | 3.20 ns |
 | **Order Book Update** (`Add`/`Exec` cut-through) | **1 cyc** | **4.00 ns** | **3.20 ns** |
 | **Order Book Update** (`Delete`/`Cancel`/`Replace`) | 2 cyc | 8.00 ns | 6.40 ns |
-| **MM Strategy + Risk Gate** (to OUCH Beat 0) | 2 cyc | 8.00 ns | 6.40 ns |
-| **First-Quote T2T Latency (Min / P50)** | **4 / 5 cyc** | **16.00 / 20.00 ns** | **12.80 / 16.00 ns** |
-| **First-Quote T2T Latency (Mean)** | **5.54 cyc** | **22.16 ns** | **17.73 ns** |
-| **First-Quote T2T Latency (P99 / Max)** | 16 / 22 cyc | 64.00 / 88.00 ns | 51.20 / 70.40 ns |
+| **MM Strategy + Risk Gate** (fused fast-path to OUCH Beat 0) | **1 cyc** | **4.00 ns** | **3.20 ns** |
+| **First-Quote T2T Latency (Min / P50)** | **3 / 4 cyc** | **12.00 / 16.00 ns** | **9.60 / 12.80 ns** |
+| **First-Quote T2T Latency (Mean)** | **4.51 cyc** | **18.04 ns** | **14.43 ns** |
+| **First-Quote T2T Latency (P99 / Max)** | 15 / 19 cyc | 60.00 / 76.00 ns | 48.00 / 60.80 ns |
 | **64-bit Streaming Line Rate** (zero-bubble) | 8 B/cyc | 16.0 Gbps | 20.0 Gbps |
 
 *Note: P99/Max reflects queueing behind serialization of a preceding 5-beat OUCH Enter Order frame when consecutive ticks both trigger BBO updates.*
@@ -95,13 +95,14 @@ All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnin
 | **Test 3: Inventory Skew** | Long (`+100`) and short (`-200`) fills via `fill_valid`; bit-exact Q8.8 skewed prices | **PASS** |
 | **Test 4a: Max Order Size Gate** | Rejects orders exceeding `cfg_max_order_size` (`stat_rejected_size = 82`) | **PASS** |
 | **Test 4b: Max Position Gate** | Blocks risk-increasing Bid (`41` rejected) while passing risk-reducing Ask (`41` passed) | **PASS** |
-| **Test 4c: Sliding-Window Rate Limiter** | Enforces max 4 orders / 200 cycles across rapid BBO burst (`7` passed, `75` rate-rejected) | **PASS** |
+| **Test 4c: Sliding-Window Rate Limiter** | Enforces max 4 orders / 200 cycles across rapid BBO burst (`8` passed, `74` rate-rejected) | **PASS** |
 | **Test 4d: Kill-Switch Latch & Clear** | Latches on `cfg_kill_switch`, blocks all quotes (`82` rejected), clears on `cfg_kill_clear` | **PASS** |
 | **Test 5: Random OUCH Backpressure** | Pseudo-random `m_ouch_ready` stalls across 821 ITCH messages with zero dropped beats | **PASS** |
 | **Test 6: Hash-Collision Victim CAM** | Forces 8 orders into set 0 (`4` Victim CAM spills, `8` cut-through hits, `0` drops) | **PASS** |
-| **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=4 cyc`, `hw_max=10 cyc`) | **PASS** |
+| **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=3 cyc`, `hw_max=9 cyc`) | **PASS** |
 | **Test 8: MoldUDP64 Multi-Message UDP RX** | Unaligned multi-message UDP depacketizer + sequence gap detection (`11` msgs, `1` gap) | **PASS** |
 | **Test 9: Constrained-Random Stress Fuzz** | 2,000-msg fuzz (hash collisions, unknown refs, crosses, random OUCH backpressure + SVA `--assert`) | **PASS** |
+| **Test 10: L2 OBI Micro-Price Alpha** | Zero-divider reciprocal-LUT OBI skew (`weight=512`, `312` OUCH orders) bit-exact vs C++ reference | **PASS** |
 
 ---
 
