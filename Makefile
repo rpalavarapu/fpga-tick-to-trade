@@ -14,12 +14,13 @@ RTL_SRCS  := $(RTL_PKGS) \
              rtl/t2t_top.sv \
              rtl/moldudp64_rx.sv \
              rtl/t2t_csr.sv \
+             rtl/t2t_assertions.sv \
              rtl/t2t_soc_top.sv
 
 TB_SRCS   := tb/sim_main.cpp
 TB_INCS   := -I$(abspath tb/cpp_ref)
 
-VFLAGS    := --cc --exe --build -j 0 -Wall --top-module $(TOP_MOD) \
+VFLAGS    := --cc --exe --build -j 0 -Wall --assert --top-module $(TOP_MOD) \
              -Irtl/pkg -CFLAGS "-std=c++17 -O3 $(TB_INCS)"
 
 .PHONY: all lint vectors sim wave bench synth clean
@@ -28,7 +29,7 @@ all: lint sim
 
 lint:
 	$(VERILATOR) --lint-only -Wall -Irtl/pkg $(RTL_PKGS) rtl/itch_parser.sv rtl/order_book.sv rtl/mm_strategy.sv rtl/risk_gate.sv rtl/t2t_top.sv --top-module t2t_top
-	$(VERILATOR) --lint-only -Wall -Irtl/pkg $(RTL_SRCS) --top-module $(TOP_MOD)
+	$(VERILATOR) --lint-only -Wall --assert -Irtl/pkg $(RTL_SRCS) --top-module $(TOP_MOD)
 
 vectors:
 	$(PYTHON) tb/gen_ticks.py --out-dir $(VEC_DIR) --scenario all
