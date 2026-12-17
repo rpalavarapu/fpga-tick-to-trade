@@ -101,6 +101,7 @@ All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnin
 | **Test 6: Hash-Collision Victim CAM** | Forces 8 orders into set 0 (`4` Victim CAM spills, `8` cut-through hits, `0` drops) | **PASS** |
 | **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=4 cyc`, `hw_max=10 cyc`) | **PASS** |
 | **Test 8: MoldUDP64 Multi-Message UDP RX** | Unaligned multi-message UDP depacketizer + sequence gap detection (`11` msgs, `1` gap) | **PASS** |
+| **Test 9: Constrained-Random Stress Fuzz** | 2,000-msg fuzz (hash collisions, unknown refs, crosses, random OUCH backpressure + SVA `--assert`) | **PASS** |
 
 ---
 
@@ -119,7 +120,10 @@ fpga-tick-to-trade/
 │   ├── t2t_top.sv            # Core datapath integration wrapper
 │   ├── moldudp64_rx.sv       # 64-bit UDP/MoldUDP64 depacketizer
 │   ├── t2t_csr.sv            # AXI4-Lite slave control & telemetry register file
+│   ├── t2t_assertions.sv     # Runtime & formal SVA safety/ordering invariants
 │   └── t2t_soc_top.sv        # Full SoC wrapper (MoldUDP64 + CSR + HW timestamping + Core)
+├── formal/
+│   └── t2t_risk_formal.sby   # SymbiYosys formal BMC/prove config for risk_gate
 ├── tb/
 │   ├── cpp_ref/
 │   │   └── golden_book.hpp   # C++17 golden reference order book, strategy, & OUCH decoder
