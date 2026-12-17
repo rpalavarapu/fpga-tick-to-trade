@@ -1,0 +1,27 @@
+#-------------------------------------------------------------------------------
+# File        : t2t_risk_formal.sby
+# Description : SymbiYosys bounded model checking (BMC) & k-induction config
+#               for formal verification of risk_gate pre-trade invariants.
+# Usage       : sby -f formal/t2t_risk_formal.sby
+#-------------------------------------------------------------------------------
+[tasks]
+bmc
+prove
+
+[options]
+bmc: mode bmc
+bmc: depth 30
+prove: mode prove
+prove: depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -sv rtl/pkg/ouch_pkg.sv
+read -formal -sv rtl/risk_gate.sv
+prep -top risk_gate
+
+[files]
+rtl/pkg/ouch_pkg.sv
+rtl/risk_gate.sv
