@@ -294,8 +294,11 @@ def gen_fuzz(seed: int = 9001, locate: int = 1, symbol: str = "AAPL", num_events
         # Inject deliberate hash-colliding order_refs (set 0: (k << 9) | k) periodically
         if len(active) < 10 or rng.random() < 0.35:
             side = rng.choice([b"B", b"S"])
-            offset = rng.randint(-3, 5) * 100
-            px = (mid + offset) if side == b"B" else (mid - offset)
+            if rng.random() < 0.10:
+                offset = rng.randint(-2, 2) * 100 # Occasional cross
+            else:
+                offset = rng.randint(1, 5) * 100  # Normal uncrossed spread
+            px = (mid - offset) if side == b"B" else (mid + offset)
             qty = rng.choice([25, 50, 100, 250])
             if step % 7 == 0:
                 ref = (static_cast_k := (next_ref & 0x3F))
