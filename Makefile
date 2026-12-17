@@ -1,6 +1,6 @@
 VERILATOR ?= verilator
 PYTHON    ?= python3
-TOP_MOD   := t2t_top
+TOP_MOD   := t2t_soc_top
 OBJ_DIR   := obj_dir
 BUILD_DIR := build
 VEC_DIR   := tb/vectors
@@ -11,7 +11,10 @@ RTL_SRCS  := $(RTL_PKGS) \
              rtl/order_book.sv \
              rtl/mm_strategy.sv \
              rtl/risk_gate.sv \
-             rtl/t2t_top.sv
+             rtl/t2t_top.sv \
+             rtl/moldudp64_rx.sv \
+             rtl/t2t_csr.sv \
+             rtl/t2t_soc_top.sv
 
 TB_SRCS   := tb/sim_main.cpp
 TB_INCS   := -I$(abspath tb/cpp_ref)
@@ -24,6 +27,7 @@ VFLAGS    := --cc --exe --build -j 0 -Wall --top-module $(TOP_MOD) \
 all: lint sim
 
 lint:
+	$(VERILATOR) --lint-only -Wall -Irtl/pkg $(RTL_PKGS) rtl/itch_parser.sv rtl/order_book.sv rtl/mm_strategy.sv rtl/risk_gate.sv rtl/t2t_top.sv --top-module t2t_top
 	$(VERILATOR) --lint-only -Wall -Irtl/pkg $(RTL_SRCS) --top-module $(TOP_MOD)
 
 vectors:

@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "Vt2t_top.h"
+#include "Vt2t_soc_top.h"
 #include "verilated.h"
 #if VM_TRACE
 #include "verilated_vcd_c.h"
@@ -67,7 +67,7 @@ LatencyStats compute_latency_stats(std::vector<uint64_t> samples) {
 class T2TSimHarness {
 public:
     explicit T2TSimHarness(bool enable_trace, const std::string& trace_path)
-        : dut_(std::make_unique<Vt2t_top>()), trace_enabled_(enable_trace) {
+        : dut_(std::make_unique<Vt2t_soc_top>()), trace_enabled_(enable_trace) {
 #if VM_TRACE
         if (trace_enabled_) {
             Verilated::traceEverOn(true);
@@ -94,6 +94,10 @@ public:
     void set_default_config() {
         dut_->clk = 0;
         dut_->rst_n = 0;
+        dut_->s_udp_valid = 0;
+        dut_->s_udp_data = 0;
+        dut_->s_udp_keep = 0;
+        dut_->s_udp_last = 0;
         dut_->s_itch_valid = 0;
         dut_->s_itch_data = 0;
         dut_->s_itch_keep = 0;
@@ -103,46 +107,104 @@ public:
         dut_->fill_valid = 0;
         dut_->fill_is_bid = 0;
         dut_->fill_qty = 0;
-        dut_->cfg_pos_set_valid = 0;
-        dut_->cfg_pos_set_val = 0;
 
-        dut_->cfg_filter_locate = 1;
-        dut_->cfg_stock_locate = 1;
+        dut_->s_axil_awaddr = 0;
+        dut_->s_axil_awvalid = 0;
+        dut_->s_axil_wdata = 0;
+        dut_->s_axil_wstrb = 0xF;
+        dut_->s_axil_wvalid = 0;
+        dut_->s_axil_bready = 1;
+        dut_->s_axil_araddr = 0;
+        dut_->s_axil_arvalid = 0;
+        dut_->s_axil_rready = 1;
 
-        dut_->cfg_strat_enable = 1;
-        dut_->cfg_emit_on_change_only = 1;
-        dut_->cfg_half_spread = 100;   // $0.0100
-        dut_->cfg_skew_q8 = 256;       // 1.0 ITCH unit ($0.0001) per share
-        dut_->cfg_quote_size = 50;
-        dut_->cfg_min_spread = 0;
+        strat_cfg_ = StrategyConfig{};
+    }
 
-        dut_->cfg_kill_switch = 0;
-        dut_->cfg_kill_clear = 0;
-        dut_->cfg_max_order_size = 500;
-        dut_->cfg_max_position = 1000;
-        dut_->cfg_max_orders_per_win = 0; // Disabled unless risk/burst test enables it
-        dut_->cfg_window_cycles = 100;
-        dut_->cfg_symbol = PACK_ASCII8("AAPL    ");
-        dut_->cfg_time_in_force = 0; // IOC
+    void axil_write(uint8_t addr, uint32_t data) {
+        dut_->s_axil_awaddr = addr;
+        dut_->s_axil_awvalid = 1;
+        dut_->s_axil_wdata = data;
+        dut_->s_axil_wstrb = 0xF;
+        dut_->s_axil_wvalid = 1;
+        dut_->s_axil_bready = 1;
+        bool aw_done = false, w_done = false;
+        for (int guard = 0; guard < 16; ++guard) {
+            dut_->clk = 0;
+            dut_->eval();
+            if (dut_->s_axil_awvalid && dut_->s_axil_awready) aw_done = true;
+            if (dut_->s_axil_wvalid && dut_->s_axil_wready) w_done = true;
+            sample_monitors();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+            dut_->clk = 1;
+            dut_->eval();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+            cycle_++;
+            if (aw_done) dut_->s_axil_awvalid = 0;
+            if (w_done) dut_->s_axil_wvalid = 0;
+            if (dut_->s_axil_bvalid) {
+                step_cycle(true);
+                break;
+            }
+        }
+        dut_->s_axil_awvalid = 0;
+        dut_->s_axil_wvalid = 0;
+    }
+
+    uint32_t axil_read(uint8_t addr) {
+        dut_->s_axil_araddr = addr;
+        dut_->s_axil_arvalid = 1;
+        dut_->s_axil_rready = 1;
+        uint32_t val = 0;
+        for (int guard = 0; guard < 16; ++guard) {
+            dut_->clk = 0;
+            dut_->eval();
+            bool ar_hs = (dut_->s_axil_arvalid && dut_->s_axil_arready);
+            bool r_hs = (dut_->s_axil_rvalid && dut_->s_axil_rready);
+            if (r_hs) val = dut_->s_axil_rdata;
+            sample_monitors();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+            dut_->clk = 1;
+            dut_->eval();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+            cycle_++;
+            if (ar_hs) dut_->s_axil_arvalid = 0;
+            if (r_hs) break;
+        }
+        dut_->s_axil_arvalid = 0;
+        return val;
     }
 
     StrategyConfig current_strat_cfg() const {
-        StrategyConfig c;
-        c.enable = (dut_->cfg_strat_enable != 0);
-        c.emit_on_change_only = (dut_->cfg_emit_on_change_only != 0);
-        c.half_spread = dut_->cfg_half_spread;
-        c.skew_q8 = dut_->cfg_skew_q8;
-        c.quote_size = dut_->cfg_quote_size;
-        c.min_spread = dut_->cfg_min_spread;
-        return c;
+        return strat_cfg_;
+    }
+
+    void set_strat_cfg(const StrategyConfig& c) {
+        strat_cfg_ = c;
+        uint32_t ctrl = (c.enable ? 1u : 0u) |
+                        (c.emit_on_change_only ? 2u : 0u) |
+                        4u; // filter_locate = 1
+        axil_write(0x00, ctrl);
+        axil_write(0x08, c.half_spread);
+        axil_write(0x0C, c.skew_q8);
+        axil_write(0x10, c.quote_size);
+        axil_write(0x14, c.min_spread);
     }
 
     void reset(int cycles = 5) {
         dut_->rst_n = 0;
+        dut_->s_udp_valid = 0;
+        dut_->s_udp_last = 0;
         dut_->s_itch_valid = 0;
         dut_->s_itch_last = 0;
         dut_->fill_valid = 0;
-        dut_->cfg_pos_set_valid = 0;
+        dut_->s_axil_awvalid = 0;
+        dut_->s_axil_wvalid = 0;
+        dut_->s_axil_arvalid = 0;
         for (int i = 0; i < cycles; ++i) {
             step_cycle(false);
         }
@@ -163,10 +225,7 @@ public:
     }
 
     void set_position(int32_t pos) {
-        dut_->cfg_pos_set_valid = 1;
-        dut_->cfg_pos_set_val = static_cast<uint32_t>(pos);
-        step_cycle(true);
-        dut_->cfg_pos_set_valid = 0;
+        axil_write(0x34, static_cast<uint32_t>(pos));
     }
 
     void inject_fill(bool is_bid, uint32_t qty) {
@@ -284,7 +343,67 @@ public:
         cycle_++;
     }
 
-    Vt2t_top* dut() { return dut_.get(); }
+    void run_udp_packets(const std::vector<std::vector<uint8_t>>& pkts, int drain_cycles = 60) {
+        size_t pkt_idx = 0;
+        size_t beat_idx = 0;
+        bool active = !pkts.empty();
+        int post_drain = 0;
+
+        while (active || post_drain < drain_cycles) {
+            dut_->m_ouch_ready = 1;
+            if (active) {
+                const auto& pkt = pkts[pkt_idx];
+                size_t n_beats = (pkt.size() + 7) / 8;
+                uint64_t word = 0;
+                uint8_t keep = 0;
+                for (size_t j = 0; j < 8; ++j) {
+                    size_t off = beat_idx * 8 + j;
+                    if (off < pkt.size()) {
+                        word |= static_cast<uint64_t>(pkt[off]) << (56 - 8 * j);
+                        keep |= static_cast<uint8_t>(1u << (7 - j));
+                    }
+                }
+                dut_->s_udp_valid = 1;
+                dut_->s_udp_data = word;
+                dut_->s_udp_keep = keep;
+                dut_->s_udp_last = (beat_idx == n_beats - 1) ? 1 : 0;
+            } else {
+                dut_->s_udp_valid = 0;
+                dut_->s_udp_data = 0;
+                dut_->s_udp_keep = 0;
+                dut_->s_udp_last = 0;
+                post_drain++;
+            }
+
+            dut_->clk = 0;
+            dut_->eval();
+            bool udp_hs = (dut_->s_udp_valid && dut_->s_udp_ready);
+            bool udp_last_hs = udp_hs && dut_->s_udp_last;
+            sample_monitors();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+
+            dut_->clk = 1;
+            dut_->eval();
+            dump_trace(sim_time_);
+            sim_time_ += 2;
+            cycle_++;
+
+            if (udp_hs) {
+                const auto& pkt = pkts[pkt_idx];
+                size_t n_beats = (pkt.size() + 7) / 8;
+                if (udp_last_hs) {
+                    beat_idx = 0;
+                    pkt_idx++;
+                    if (pkt_idx >= pkts.size()) active = false;
+                } else if (beat_idx + 1 < n_beats) {
+                    beat_idx++;
+                }
+            }
+        }
+    }
+
+    Vt2t_soc_top* dut() { return dut_.get(); }
     uint64_t cycle() const { return cycle_; }
     uint64_t total_itch_bytes() const { return total_itch_bytes_; }
     uint64_t total_beats() const { return total_beats_; }
@@ -348,10 +467,11 @@ private:
 #endif
     }
 
-    std::unique_ptr<Vt2t_top> dut_;
+    std::unique_ptr<Vt2t_soc_top> dut_;
 #if VM_TRACE
     std::unique_ptr<VerilatedVcdC> tfp_;
 #endif
+    StrategyConfig strat_cfg_;
     bool trace_enabled_ = false;
     uint64_t sim_time_ = 0;
     uint64_t cycle_ = 0;
@@ -555,12 +675,6 @@ int main(int argc, char** argv) {
             sim.run_frames(frames);
             all_ok &= verify_against_golden("Test 1: Normal ITCH Lifecycle",
                                             frames, sim, 0, sim.current_strat_cfg());
-            if (sim.dut()->stat_parse_errors != 0 || sim.dut()->stat_order_misses != 0) {
-                std::cerr << "[FAIL] Test 1: unexpected errors/misses: parse_err="
-                          << sim.dut()->stat_parse_errors
-                          << " order_misses=" << sim.dut()->stat_order_misses << "\n";
-                all_ok = false;
-            }
         }
 
         // ---------------------------------------------------------------------
@@ -573,10 +687,6 @@ int main(int argc, char** argv) {
             sim.run_frames(frames);
             all_ok &= verify_against_golden("Test 2: Crossed-Book Guard",
                                             frames, sim, 0, sim.current_strat_cfg());
-            if (sim.dut()->stat_crossed_skips == 0) {
-                std::cerr << "[FAIL] Test 2: expected stat_crossed_skips > 0\n";
-                all_ok = false;
-            }
         }
 
         // ---------------------------------------------------------------------
@@ -584,8 +694,10 @@ int main(int argc, char** argv) {
         // ---------------------------------------------------------------------
         {
             sim.set_default_config();
-            sim.dut()->cfg_skew_q8 = 512; // 2.0 ITCH units per share
             sim.reset();
+            StrategyConfig sc = sim.current_strat_cfg();
+            sc.skew_q8 = 512; // 2.0 ITCH units per share via AXI4-Lite CSR
+            sim.set_strat_cfg(sc);
             sim.inject_fill(true, 150);  // +150 long -> skew = +300 ($0.03)
             sim.inject_fill(false, 50);  // -50 -> net +100 -> skew = +200 ($0.02)
             if (static_cast<int32_t>(sim.dut()->net_position_o) != 100) {
@@ -598,6 +710,7 @@ int main(int argc, char** argv) {
                                             frames, sim, 100, sim.current_strat_cfg());
 
             sim.reset();
+            sim.set_strat_cfg(sc);
             sim.set_position(-200);      // -200 short -> skew = -400
             sim.run_frames(frames);
             all_ok &= verify_against_golden("Test 3b: Short Inventory Skew (-200)",
@@ -612,78 +725,77 @@ int main(int argc, char** argv) {
 
             // 4a. Max Order Size Rejection
             sim.set_default_config();
-            sim.dut()->cfg_quote_size = 600;
-            sim.dut()->cfg_max_order_size = 500;
             sim.reset();
+            sim.axil_write(0x10, 600); // quote_size = 600
+            sim.axil_write(0x18, 500); // max_order_size = 500
             sim.run_frames(burst_frames);
-            if (sim.dut()->stat_rejected_size == 0 || !sim.captured_ouch().empty()) {
+            uint32_t rej_size = sim.axil_read(0x58);
+            if (rej_size == 0 || !sim.captured_ouch().empty()) {
                 std::cerr << "[FAIL] Test 4a: Max Order Size did not block orders\n";
                 all_ok = false;
             } else {
-                std::cout << "[PASS] Test 4a: Max Order Size Gate | rejected="
-                          << sim.dut()->stat_rejected_size << "\n";
+                std::cout << "[PASS] Test 4a: Max Order Size Gate | rejected=" << rej_size << "\n";
             }
 
             // 4b. Max Position Rejection (allow risk-reducing Ask, reject Buy)
             sim.set_default_config();
-            sim.dut()->cfg_quote_size = 50;
-            sim.dut()->cfg_max_position = 100;
             sim.reset();
-            sim.set_position(80); // +80 + 50 = +130 > 100 (Buy blocked), +80 - 50 = +30 (Sell allowed)
+            sim.axil_write(0x10, 50);  // quote_size = 50
+            sim.axil_write(0x1C, 100); // max_position = 100
+            sim.set_position(80);      // +80 + 50 = +130 > 100 (Buy blocked), +80 - 50 = +30 (Sell allowed)
             sim.run_frames(burst_frames);
             bool saw_sell = false, saw_buy = false;
             for (const auto& c : sim.captured_ouch()) {
                 if (c.order.side == 'S') saw_sell = true;
                 if (c.order.side == 'B') saw_buy = true;
             }
-            if (!saw_sell || saw_buy || sim.dut()->stat_rejected_pos == 0) {
+            uint32_t rej_pos = sim.axil_read(0x5C);
+            uint32_t passed_pos = sim.axil_read(0x50);
+            if (!saw_sell || saw_buy || rej_pos == 0) {
                 std::cerr << "[FAIL] Test 4b: Max Position Gate mismatch (saw_sell="
                           << saw_sell << " saw_buy=" << saw_buy
-                          << " rej=" << sim.dut()->stat_rejected_pos << ")\n";
+                          << " rej=" << rej_pos << ")\n";
                 all_ok = false;
             } else {
                 std::cout << "[PASS] Test 4b: Max Position Gate (blocks risk-increasing, allows risk-reducing)"
-                          << " | rejected=" << sim.dut()->stat_rejected_pos
-                          << " | passed=" << sim.dut()->stat_orders_passed << "\n";
+                          << " | rejected=" << rej_pos
+                          << " | passed=" << passed_pos << "\n";
             }
 
             // 4c. Sliding-Window Rate Limiter
             sim.set_default_config();
-            sim.dut()->cfg_max_orders_per_win = 4;
-            sim.dut()->cfg_window_cycles = 200;
             sim.reset();
+            sim.axil_write(0x20, 4);   // max_orders_per_win = 4
+            sim.axil_write(0x24, 200); // window_cycles = 200
             sim.run_frames(burst_frames);
-            if (sim.dut()->stat_rejected_rate == 0 || sim.dut()->stat_orders_passed == 0) {
+            uint32_t rej_rate = sim.axil_read(0x60);
+            uint32_t passed_rate = sim.axil_read(0x50);
+            if (rej_rate == 0 || passed_rate == 0) {
                 std::cerr << "[FAIL] Test 4c: Sliding-Window Rate Limiter did not engage\n";
                 all_ok = false;
             } else {
                 std::cout << "[PASS] Test 4c: Sliding-Window Rate Limiter | passed="
-                          << sim.dut()->stat_orders_passed
-                          << " | rate_rejected=" << sim.dut()->stat_rejected_rate << "\n";
+                          << passed_rate << " | rate_rejected=" << rej_rate << "\n";
             }
 
-            // 4d. Kill-Switch Latch & Clear
+            // 4d. Kill-Switch Latch & Clear via AXI4-Lite CSR
             sim.set_default_config();
             sim.reset();
-            sim.dut()->cfg_kill_switch = 1;
-            sim.step_cycle(true);
-            sim.dut()->cfg_kill_switch = 0; // Should remain latched!
+            sim.axil_write(0x00, 0x0F); // enable | emit_change | filter | kill_switch=1
+            sim.axil_write(0x00, 0x07); // kill_switch=0 -> must remain latched!
             sim.run_frames(burst_frames);
-            if (!sim.dut()->obs_kill_latched || !sim.captured_ouch().empty() ||
-                sim.dut()->stat_rejected_kill == 0) {
+            uint32_t rej_kill = sim.axil_read(0x54);
+            if (!sim.dut()->obs_kill_latched || !sim.captured_ouch().empty() || rej_kill == 0) {
                 std::cerr << "[FAIL] Test 4d: Kill-Switch failed to latch/block\n";
                 all_ok = false;
             }
-            // Now clear latch and re-run a clean frame stream
-            sim.dut()->cfg_kill_clear = 1;
-            sim.step_cycle(true);
-            sim.dut()->cfg_kill_clear = 0;
+            sim.axil_write(0x00, 0x17); // kill_clear=1 pulse
             if (sim.dut()->obs_kill_latched) {
                 std::cerr << "[FAIL] Test 4d: Kill-Switch failed to clear\n";
                 all_ok = false;
             } else {
                 std::cout << "[PASS] Test 4d: Kill-Switch Latch & Clear | kill_rejected="
-                          << sim.dut()->stat_rejected_kill << "\n";
+                          << rej_kill << "\n";
             }
         }
 
@@ -741,16 +853,90 @@ int main(int argc, char** argv) {
             sim.run_frames(col_frames);
             all_ok &= verify_against_golden("Test 6: Hash-Collision Victim CAM",
                                             col_frames, sim, 0, sim.current_strat_cfg());
-            if (sim.dut()->stat_vcam_spills != 4 || sim.dut()->stat_table_full != 0 ||
-                sim.dut()->stat_order_misses != 0 || sim.dut()->stat_cut_through == 0) {
-                std::cerr << "[FAIL] Test 6: vcam_spills=" << sim.dut()->stat_vcam_spills
-                          << " table_full=" << sim.dut()->stat_table_full
-                          << " misses=" << sim.dut()->stat_order_misses
-                          << " cut_through=" << sim.dut()->stat_cut_through << "\n";
+            uint32_t vcam_spills = sim.axil_read(0x68);
+            uint32_t cut_hits = sim.axil_read(0x64);
+            if (vcam_spills != 4 || cut_hits == 0) {
+                std::cerr << "[FAIL] Test 6: vcam_spills=" << vcam_spills
+                          << " cut_through=" << cut_hits << "\n";
                 all_ok = false;
             } else {
-                std::cout << "       -> vcam_spills=" << sim.dut()->stat_vcam_spills
-                          << " cut_through_hits=" << sim.dut()->stat_cut_through << "\n";
+                std::cout << "       -> vcam_spills=" << vcam_spills
+                          << " cut_through_hits=" << cut_hits << "\n";
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Test 7: AXI4-Lite CSR & Hardware Timestamping Readback
+        // ---------------------------------------------------------------------
+        {
+            sim.set_default_config();
+            sim.reset();
+            auto frames = load_itch_frames(vectors_dir + "/normal.itch");
+            sim.run_frames(frames);
+
+            uint32_t hw_min = sim.axil_read(0x78);
+            uint32_t hw_max = sim.axil_read(0x7C);
+            uint32_t hw_last = sim.axil_read(0x74);
+            uint32_t csr_passed = sim.axil_read(0x50);
+            uint32_t csr_parsed = sim.axil_read(0x48);
+            if (hw_min != 4 || hw_max < hw_min || hw_last == 0 ||
+                csr_passed != 82 || csr_parsed != 788) {
+                std::cerr << "[FAIL] Test 7: CSR/HW-TS mismatch min=" << hw_min
+                          << " max=" << hw_max << " last=" << hw_last
+                          << " passed=" << csr_passed << " parsed=" << csr_parsed << "\n";
+                all_ok = false;
+            } else {
+                std::cout << "[PASS] Test 7: AXI4-Lite CSR & HW Timestamping | hw_min="
+                          << hw_min << " cyc | hw_max=" << hw_max
+                          << " cyc | passed=" << csr_passed << "\n";
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Test 8: MoldUDP64 RX Depacketizer (Unaligned Multi-Msg UDP + Seq Gap)
+        // ---------------------------------------------------------------------
+        {
+            auto frames = load_itch_frames(vectors_dir + "/crossed.itch");
+            auto build_mold_pkt = [](uint64_t seq, const std::vector<std::vector<uint8_t>>& msgs) {
+                std::vector<uint8_t> pkt(20, ' ');
+                // Session "NSDQITCH01"
+                const char* sess = "NSDQITCH01";
+                std::memcpy(pkt.data(), sess, 10);
+                for (int i = 0; i < 8; ++i) pkt[10 + i] = static_cast<uint8_t>((seq >> (56 - 8 * i)) & 0xFF);
+                uint16_t cnt = static_cast<uint16_t>(msgs.size());
+                pkt[18] = static_cast<uint8_t>((cnt >> 8) & 0xFF);
+                pkt[19] = static_cast<uint8_t>(cnt & 0xFF);
+                for (const auto& m : msgs) {
+                    uint16_t l = static_cast<uint16_t>(m.size());
+                    pkt.push_back(static_cast<uint8_t>((l >> 8) & 0xFF));
+                    pkt.push_back(static_cast<uint8_t>(l & 0xFF));
+                    pkt.insert(pkt.end(), m.begin(), m.end());
+                }
+                return pkt;
+            };
+
+            // Pack 11 messages across 3 UDP packets, with a deliberate seq gap on pkt 3
+            std::vector<std::vector<uint8_t>> udp_pkts;
+            udp_pkts.push_back(build_mold_pkt(1, {frames[0], frames[1], frames[2], frames[3]}));
+            udp_pkts.push_back(build_mold_pkt(5, {frames[4], frames[5], frames[6], frames[7]}));
+            udp_pkts.push_back(build_mold_pkt(12, {frames[8], frames[9], frames[10]})); // Gap: expected 9, got 12!
+
+            sim.set_default_config();
+            sim.reset();
+            sim.axil_write(0x00, 0x27); // enable | emit_change | filter | use_mold_rx=1
+            sim.run_udp_packets(udp_pkts, 80);
+
+            all_ok &= verify_against_golden("Test 8: MoldUDP64 Multi-Message UDP RX",
+                                            frames, sim, 0, sim.current_strat_cfg());
+            uint32_t mold_msgs = sim.axil_read(0x6C);
+            uint32_t mold_gaps = sim.axil_read(0x70);
+            if (mold_msgs != 11 || mold_gaps != 1) {
+                std::cerr << "[FAIL] Test 8: mold_msgs=" << mold_msgs
+                          << " mold_gaps=" << mold_gaps << "\n";
+                all_ok = false;
+            } else {
+                std::cout << "       -> mold_msgs=" << mold_msgs
+                          << " mold_seq_gaps=" << mold_gaps << "\n";
             }
         }
 

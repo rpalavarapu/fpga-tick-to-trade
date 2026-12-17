@@ -56,6 +56,13 @@ Designed for ultra-low-latency electronic trading (HFT/Quant) workflows, the eng
      4. **Exact Cycle-Accurate Sliding-Window Rate Limiter** (32-deep circular timestamp ring buffer checking `(cycle_cnt - ts_ring[ptr - K]) < cfg_window_cycles` in $O(1)$)
    - Serializes approved orders into 36-byte **OUCH 5.0 Enter Order** (`'O'`) packets across five 64-bit streaming beats (`m_ouch_data`, `m_ouch_keep`, `m_ouch_last`).
 
+5. **`moldudp64_rx.sv` — 64-bit Streaming MoldUDP64 UDP Depacketizer**
+   - Strips the 20-byte Nasdaq MoldUDP64 header, detects sequence gaps (`stat_mold_seq_gaps`), decodes 2-byte big-endian message lengths, and barrel-aligns unaligned multi-message UDP datagrams onto the 64-bit ITCH 5.0 stream.
+
+6. **`t2t_csr.sv` & `t2t_soc_top.sv` — AXI4-Lite Control Plane & HW Timestamping**
+   - Exposes all runtime strategy, risk, and MoldUDP64 mux controls (`0x00..0x34`) and read-only telemetry (`0x40..0x7C`) over a 32-bit AXI4-Lite slave interface.
+   - Includes a cycle-accurate hardware ingress-to-egress timestamping engine (`hw_last_t2t_cycles`, `hw_min_t2t_cycles`, `hw_max_t2t_cycles`).
+
 ---
 
 ## Latency & Throughput Summary
@@ -92,6 +99,8 @@ All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnin
 | **Test 4d: Kill-Switch Latch & Clear** | Latches on `cfg_kill_switch`, blocks all quotes (`82` rejected), clears on `cfg_kill_clear` | **PASS** |
 | **Test 5: Random OUCH Backpressure** | Pseudo-random `m_ouch_ready` stalls across 821 ITCH messages with zero dropped beats | **PASS** |
 | **Test 6: Hash-Collision Victim CAM** | Forces 8 orders into set 0 (`4` Victim CAM spills, `8` cut-through hits, `0` drops) | **PASS** |
+| **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=4 cyc`, `hw_max=10 cyc`) | **PASS** |
+| **Test 8: MoldUDP64 Multi-Message UDP RX** | Unaligned multi-message UDP depacketizer + sequence gap detection (`11` msgs, `1` gap) | **PASS** |
 
 ---
 
@@ -107,7 +116,10 @@ fpga-tick-to-trade/
 │   ├── order_book.sv         # Top-5 L2 sorted bid/ask book + 4-way Order-ID table
 │   ├── mm_strategy.sv        # Symmetric quoting with Q8.8 fixed-point inventory skew
 │   ├── risk_gate.sv          # Max size, max pos, sliding-window rate limiter, kill-switch
-│   └── t2t_top.sv            # Top-level integration wrapper
+│   ├── t2t_top.sv            # Core datapath integration wrapper
+│   ├── moldudp64_rx.sv       # 64-bit UDP/MoldUDP64 depacketizer
+│   ├── t2t_csr.sv            # AXI4-Lite slave control & telemetry register file
+│   └── t2t_soc_top.sv        # Full SoC wrapper (MoldUDP64 + CSR + HW timestamping + Core)
 ├── tb/
 │   ├── cpp_ref/
 │   │   └── golden_book.hpp   # C++17 golden reference order book, strategy, & OUCH decoder
