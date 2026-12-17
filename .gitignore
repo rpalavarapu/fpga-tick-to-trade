@@ -1,0 +1,9 @@
+obj_dir/
+obj_dir_wave/
+build/
+tb/vectors/
+*.vcd
+*.fst
+*.o
+*.d
+__pycache__/

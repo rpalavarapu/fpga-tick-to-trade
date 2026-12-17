@@ -1,0 +1,36 @@
+name: FPGA Tick-to-Trade CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    name: Verilator Lint, Simulation & Benchmark
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Verilator & Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y verilator build-essential python3
+
+      - name: Check Tool Versions
+        run: |
+          verilator --version
+          g++ --version
+          python3 --version
+
+      - name: Run RTL Lint (Verilator -Wall)
+        run: make lint
+
+      - name: Run Full Functional Verification & Golden Scoreboard
+        run: make sim
+
+      - name: Run Latency & Throughput Benchmark
+        run: make bench

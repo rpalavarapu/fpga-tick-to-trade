@@ -1,0 +1,147 @@
+# Low-Latency FPGA Tick-to-Trade (T2T) Engine
+
+A deterministic, zero-floating-point, pipelined **Market-Making Tick-to-Trade Engine** in **SystemVerilog**, verified against a cycle-accurate **C++17 Golden Model** using **Verilator**.
+
+Designed for ultra-low-latency electronic trading (HFT/Quant) workflows, the engine ingests a 64-bit streaming **Nasdaq TotalView-ITCH 5.0** market data feed (`valid`/`ready`/`keep`/`last`), maintains a hardware **Top-5 L2 Order Book** with an $O(1)$ set-associative **Order-ID table**, computes **fixed-point inventory-skewed quotes**, enforces hard **pre-trade risk checks**, and serializes **Nasdaq OUCH 5.0 Enter Order** frames.
+
+---
+
+## Architecture
+
+```text
+                       +-------------------+
+                       |  Fill / Position  |
+                       |  Feedback (Net)   |
+                       +---------+---------+
+                                 |
+                                 v  signed 32-bit net_position
++---------------+      +---------+---------+      +---------------+      +---------------+      +---------------+
+| 64-bit ITCH   |      |                   |      |               |      |               |      | 64-bit OUCH   |
+| 5.0 Stream    +----->|   itch_parser.sv  +----->| order_book.sv +----->| mm_strategy.sv+----->|  risk_gate.sv +----->
+| (valid/ready) |      | Zero-Bubble FSM   |      | Top-5 L2 +    |      | Fixed-Point   |      | Hard Pre-Trade|
+|               |      | (A,F,E,X,D,U)     |      | 4-Way Hash CAM|      | Q8.8 Skew     |      | + Serializer  |
++---------------+      +-------------------+      +---------------+      +---------------+      +---------------+
+```
+
+### Pipeline Stages
+
+1. **`itch_parser.sv` — Zero-Bubble 64-bit Streaming Parser**
+   - Decodes big-endian Nasdaq ITCH 5.0 packets on a 64-bit streaming bus (`in_data[63:56]` = beat byte 0):
+     - **Add Order** (`'A'` 36B, `'F'` 40B)
+     - **Order Executed** (`'E'` 31B)
+     - **Order Cancel** (`'X'` 23B)
+     - **Order Delete** (`'D'` 19B)
+     - **Order Replace** (`'U'` 35B)
+   - Filters by configurable `cfg_stock_locate` and drains unsupported message types (`'S'`, `'R'`, etc.) with **zero idle bubbles** between back-to-back packets.
+
+2. **`order_book.sv` — Hardware Top-5 L2 Book + Order-ID Hash Table**
+   - **4-Way Set-Associative Order-ID Table** (default 512 sets × 4 ways = 2,048 active orders) using an XOR-folded 64-bit hash for deterministic $O(1)$ lookup.
+   - **Parallel-Sorted L2 Price Levels** (internal depth 32 levels/side, Top-5 exposed downstream) supporting single-cycle level insertion, aggregation, reduction, and shift-compaction.
+   - Deterministic latency: **2 clock cycles** for Add/Exec/Cancel/Delete, **3 clock cycles** for Replace (`'U'`).
+
+3. **`mm_strategy.sv` — Fixed-Point Market-Making Quoting Engine**
+   - **Zero floating-point**: prices in integer $10^{-4}$ USD ITCH units; inventory skew in **Q8.8 fixed-point**:
+     $$\text{mid} = \lfloor (\text{best\_bid} + \text{best\_ask}) / 2 \rfloor$$
+     $$\text{skew} = (\text{net\_position} \times \text{cfg\_skew\_q8}) \ggg 8$$
+     $$\text{quote\_bid} = \text{mid} - \text{half\_spread} - \text{skew}, \quad \text{quote\_ask} = \text{mid} + \text{half\_spread} - \text{skew}$$
+   - Suppresses quoting on one-sided, locked, or crossed books (`best_bid >= best_ask`), resets quote-dedup state while crossed, and resumes immediately upon uncrossing.
+   - Serializes Bid + Ask `order_intent_t` pairs back-to-back in **1 clock cycle** latency.
+
+4. **`risk_gate.sv` — Hard Pre-Trade Risk Gate & OUCH 5.0 Serializer**
+   - Evaluates 4 deterministic hardware checks in **1 clock cycle** before releasing any order:
+     1. **Latching Kill-Switch** (`cfg_kill_switch` / `cfg_kill_clear`)
+     2. **Max Order Size** (`0 < qty <= cfg_max_order_size`)
+     3. **Projected Max Position** (blocks risk-increasing orders beyond `±cfg_max_position` while permitting risk-reducing quotes)
+     4. **Exact Cycle-Accurate Sliding-Window Rate Limiter** (32-deep circular timestamp ring buffer checking `(cycle_cnt - ts_ring[ptr - K]) < cfg_window_cycles` in $O(1)$)
+   - Serializes approved orders into 36-byte **OUCH 5.0 Enter Order** (`'O'`) packets across five 64-bit streaming beats (`m_ouch_data`, `m_ouch_keep`, `m_ouch_last`).
+
+---
+
+## Latency & Throughput Summary
+
+Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages** (**42,398 input beats / 309,177 bytes**, **910 OUCH 5.0 orders emitted**) driven back-to-back with zero idle gaps:
+
+| Metric | Clock Cycles | @ 250.0 MHz (4.0 ns) | @ 312.5 MHz (3.2 ns) |
+| :--- | :---: | :---: | :---: |
+| **Parser Latency** (`in_last` → `parsed_valid`) | 1 cyc | 4.00 ns | 3.20 ns |
+| **Order Book Update** (`Add`/`Exec`/`Cancel`/`Del`) | 2 cyc | 8.00 ns | 6.40 ns |
+| **Order Book Update** (`Replace 'U'`) | 3 cyc | 12.00 ns | 9.60 ns |
+| **MM Strategy + Risk Gate** (to OUCH Beat 0) | 2 cyc | 8.00 ns | 6.40 ns |
+| **First-Quote T2T Latency (Min / P50)** | **5 cyc** | **20.00 ns** | **16.00 ns** |
+| **First-Quote T2T Latency (Mean)** | **6.21 cyc** | **24.83 ns** | **19.86 ns** |
+| **First-Quote T2T Latency (P99 / Max)** | 17 / 22 cyc | 68.00 / 88.00 ns | 54.40 / 70.40 ns |
+| **64-bit Streaming Line Rate** (zero-bubble) | 8 B/cyc | 16.0 Gbps | 20.0 Gbps |
+
+*Note: P99/Max reflects queueing behind serialization of a preceding 5-beat OUCH Enter Order frame when consecutive ticks both trigger BBO updates.*
+
+---
+
+## Verification Summary
+
+All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnings** and are verified bit-for-bit against the C++17 golden model (`tb/cpp_ref/golden_book.hpp`) in `tb/sim_main.cpp`:
+
+| Test Case | Coverage | Result |
+| :--- | :--- | :---: |
+| **Test 1: Normal ITCH Lifecycle** | 821 msgs (`A`, `F`, `E`, `X`, `D`, `U`, `S`, locate filtering) -> 788 book snapshots, 82 OUCH orders | **PASS** |
+| **Test 2: Crossed-Book Guard** | Verifies quote suppression on crossed/locked BBO and clean resumption on uncross | **PASS** |
+| **Test 3: Inventory Skew** | Long (`+100`) and short (`-200`) fills via `fill_valid`; bit-exact Q8.8 skewed prices | **PASS** |
+| **Test 4a: Max Order Size Gate** | Rejects orders exceeding `cfg_max_order_size` (`stat_rejected_size = 82`) | **PASS** |
+| **Test 4b: Max Position Gate** | Blocks risk-increasing Bid (`41` rejected) while passing risk-reducing Ask (`41` passed) | **PASS** |
+| **Test 4c: Sliding-Window Rate Limiter** | Enforces max 4 orders / 200 cycles across rapid BBO burst (`8` passed, `74` rate-rejected) | **PASS** |
+| **Test 4d: Kill-Switch Latch & Clear** | Latches on `cfg_kill_switch`, blocks all quotes (`82` rejected), clears on `cfg_kill_clear` | **PASS** |
+| **Test 5: Random OUCH Backpressure** | Pseudo-random `m_ouch_ready` stalls across 821 ITCH messages with zero dropped beats | **PASS** |
+
+---
+
+## Repository Structure
+
+```text
+fpga-tick-to-trade/
+├── rtl/
+│   ├── pkg/
+│   │   ├── itch_pkg.sv       # ITCH 5.0 opcodes, lengths, and packed structs
+│   │   └── ouch_pkg.sv       # OUCH 5.0 Enter Order wire structs & risk codes
+│   ├── itch_parser.sv        # Zero-bubble 64-bit ITCH 5.0 streaming parser
+│   ├── order_book.sv         # Top-5 L2 sorted bid/ask book + 4-way Order-ID table
+│   ├── mm_strategy.sv        # Symmetric quoting with Q8.8 fixed-point inventory skew
+│   ├── risk_gate.sv          # Max size, max pos, sliding-window rate limiter, kill-switch
+│   └── t2t_top.sv            # Top-level integration wrapper
+├── tb/
+│   ├── cpp_ref/
+│   │   └── golden_book.hpp   # C++17 golden reference order book, strategy, & OUCH decoder
+│   ├── sim_main.cpp          # Verilator C++ testbench driver, scoreboard & profiler
+│   └── gen_ticks.py          # Synthetic ITCH 5.0 binary tick stream generator
+├── .github/workflows/
+│   └── ci.yml                # GitHub Actions CI (`make lint`, `make sim`, `make bench`)
+├── Makefile                  # Targets: `lint`, `sim`, `wave`, `bench`, `clean`
+└── README.md
+```
+
+---
+
+## Quickstart
+
+### Prerequisites
+- **Verilator** (>= 5.0)
+- **C++17 compiler** (`g++` or `clang++`)
+- **Python 3**
+- **GNU Make**
+
+### Commands
+
+```bash
+# 1. Run strict SystemVerilog lint checks (-Wall)
+make lint
+
+# 2. Generate ITCH 5.0 test vectors and run full verification suite
+make sim
+
+# 3. Run the 10,000+ message latency & throughput profiler
+make bench
+
+# 4. Generate VCD waveforms (build/t2t_wave.vcd)
+make wave
+
+# 5. Remove build artifacts and generated vectors
+make clean
+```
