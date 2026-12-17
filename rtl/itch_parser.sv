@@ -28,6 +28,10 @@ module itch_parser
     input  logic         out_ready,
     output itch_parsed_t out_evt,
 
+    // Speculative Cut-Through Prefetch Hint (Beat 2 -> Order Book)
+    output logic         prefetch_valid,
+    output logic [63:0]  prefetch_order_ref,
+
     // Telemetry Counters
     output logic [31:0] stat_msgs_parsed,
     output logic [31:0] stat_msgs_ignored,
@@ -59,6 +63,21 @@ module itch_parser
 
     // Zero-bubble ready: only stall if output holding register is blocked
     assign in_ready = (!out_valid || out_ready);
+
+    // Combinational speculative prefetch on Beat 2 once order_ref[23:0] arrives
+    always_comb begin
+        prefetch_valid     = 1'b0;
+        prefetch_order_ref = {r_order_ref[63:24], in_data[63:40]};
+        if ((state == BEAT_2) && in_valid && in_ready && !in_last) begin
+            case (r_msg_type)
+                MSG_ADD_ORDER,
+                MSG_ADD_ORDER_MPID,
+                MSG_ORDER_EXEC,
+                MSG_ORDER_REPLACE: prefetch_valid = 1'b1;
+                default:           prefetch_valid = 1'b0;
+            endcase
+        end
+    end
 
     // Helper: check if opcode is a book-mutating message we process
     function automatic logic is_supported_msg(input logic [7:0] mtype);

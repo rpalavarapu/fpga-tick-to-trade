@@ -32,12 +32,13 @@ Designed for ultra-low-latency electronic trading (HFT/Quant) workflows, the eng
      - **Order Cancel** (`'X'` 23B)
      - **Order Delete** (`'D'` 19B)
      - **Order Replace** (`'U'` 35B)
+   - Issues a **speculative cut-through prefetch** (`prefetch_valid`, `prefetch_order_ref`) on Beat 2 as soon as `order_ref` arrives, overlapping hash-table lookup with tail beats (`A`, `F`, `E`, `U`).
    - Filters by configurable `cfg_stock_locate` and drains unsupported message types (`'S'`, `'R'`, etc.) with **zero idle bubbles** between back-to-back packets.
 
-2. **`order_book.sv` — Hardware Top-5 L2 Book + Order-ID Hash Table**
-   - **4-Way Set-Associative Order-ID Table** (default 512 sets × 4 ways = 2,048 active orders) using an XOR-folded 64-bit hash for deterministic $O(1)$ lookup.
+2. **`order_book.sv` — Hardware Top-5 L2 Book + Order-ID Hash Table + Victim CAM**
+   - **4-Way Set-Associative Order-ID Table** (default 512 sets × 4 ways = 2,048 active orders) using an XOR-folded 64-bit hash, backed by a **16-entry fully-associative Victim CAM** for collision-free overflow handling.
    - **Parallel-Sorted L2 Price Levels** (internal depth 32 levels/side, Top-5 exposed downstream) supporting single-cycle level insertion, aggregation, reduction, and shift-compaction.
-   - Deterministic latency: **2 clock cycles** for Add/Exec/Cancel/Delete, **3 clock cycles** for Replace (`'U'`).
+   - Deterministic latency: **1 clock cycle** with cut-through prefetch (`A`/`F`/`E`), **2 clock cycles** for `D`/`X`/`Replace`.
 
 3. **`mm_strategy.sv` — Fixed-Point Market-Making Quoting Engine**
    - **Zero floating-point**: prices in integer $10^{-4}$ USD ITCH units; inventory skew in **Q8.8 fixed-point**:
@@ -64,12 +65,12 @@ Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages**
 | Metric | Clock Cycles | @ 250.0 MHz (4.0 ns) | @ 312.5 MHz (3.2 ns) |
 | :--- | :---: | :---: | :---: |
 | **Parser Latency** (`in_last` → `parsed_valid`) | 1 cyc | 4.00 ns | 3.20 ns |
-| **Order Book Update** (`Add`/`Exec`/`Cancel`/`Del`) | 2 cyc | 8.00 ns | 6.40 ns |
-| **Order Book Update** (`Replace 'U'`) | 3 cyc | 12.00 ns | 9.60 ns |
+| **Order Book Update** (`Add`/`Exec` cut-through) | **1 cyc** | **4.00 ns** | **3.20 ns** |
+| **Order Book Update** (`Delete`/`Cancel`/`Replace`) | 2 cyc | 8.00 ns | 6.40 ns |
 | **MM Strategy + Risk Gate** (to OUCH Beat 0) | 2 cyc | 8.00 ns | 6.40 ns |
-| **First-Quote T2T Latency (Min / P50)** | **5 cyc** | **20.00 ns** | **16.00 ns** |
-| **First-Quote T2T Latency (Mean)** | **6.21 cyc** | **24.83 ns** | **19.86 ns** |
-| **First-Quote T2T Latency (P99 / Max)** | 17 / 22 cyc | 68.00 / 88.00 ns | 54.40 / 70.40 ns |
+| **First-Quote T2T Latency (Min / P50)** | **4 / 5 cyc** | **16.00 / 20.00 ns** | **12.80 / 16.00 ns** |
+| **First-Quote T2T Latency (Mean)** | **5.54 cyc** | **22.16 ns** | **17.73 ns** |
+| **First-Quote T2T Latency (P99 / Max)** | 16 / 22 cyc | 64.00 / 88.00 ns | 51.20 / 70.40 ns |
 | **64-bit Streaming Line Rate** (zero-bubble) | 8 B/cyc | 16.0 Gbps | 20.0 Gbps |
 
 *Note: P99/Max reflects queueing behind serialization of a preceding 5-beat OUCH Enter Order frame when consecutive ticks both trigger BBO updates.*
@@ -87,9 +88,10 @@ All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnin
 | **Test 3: Inventory Skew** | Long (`+100`) and short (`-200`) fills via `fill_valid`; bit-exact Q8.8 skewed prices | **PASS** |
 | **Test 4a: Max Order Size Gate** | Rejects orders exceeding `cfg_max_order_size` (`stat_rejected_size = 82`) | **PASS** |
 | **Test 4b: Max Position Gate** | Blocks risk-increasing Bid (`41` rejected) while passing risk-reducing Ask (`41` passed) | **PASS** |
-| **Test 4c: Sliding-Window Rate Limiter** | Enforces max 4 orders / 200 cycles across rapid BBO burst (`8` passed, `74` rate-rejected) | **PASS** |
+| **Test 4c: Sliding-Window Rate Limiter** | Enforces max 4 orders / 200 cycles across rapid BBO burst (`7` passed, `75` rate-rejected) | **PASS** |
 | **Test 4d: Kill-Switch Latch & Clear** | Latches on `cfg_kill_switch`, blocks all quotes (`82` rejected), clears on `cfg_kill_clear` | **PASS** |
 | **Test 5: Random OUCH Backpressure** | Pseudo-random `m_ouch_ready` stalls across 821 ITCH messages with zero dropped beats | **PASS** |
+| **Test 6: Hash-Collision Victim CAM** | Forces 8 orders into set 0 (`4` Victim CAM spills, `8` cut-through hits, `0` drops) | **PASS** |
 
 ---
 

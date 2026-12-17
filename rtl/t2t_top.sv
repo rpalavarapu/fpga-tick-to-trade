@@ -83,6 +83,8 @@ module t2t_top
     output logic [31:0]          stat_book_updates,
     output logic [31:0]          stat_order_misses,
     output logic [31:0]          stat_table_full,
+    output logic [31:0]          stat_cut_through,
+    output logic [31:0]          stat_vcam_spills,
     output logic [31:0]          stat_quotes_generated,
     output logic [31:0]          stat_crossed_skips,
     output logic [31:0]          stat_orders_passed,
@@ -98,6 +100,8 @@ module t2t_top
     logic           parsed_valid;
     logic           parsed_ready;
     itch_parsed_t   parsed_evt;
+    logic           prefetch_valid;
+    logic [63:0]    prefetch_order_ref;
 
     logic           snap_valid;
     logic           snap_ready;
@@ -134,41 +138,47 @@ module t2t_top
     // Stage 1: ITCH 5.0 Zero-Bubble Parser
     // -------------------------------------------------------------------------
     itch_parser u_itch_parser (
-        .clk               (clk),
-        .rst_n             (rst_n),
-        .cfg_filter_locate (cfg_filter_locate),
-        .cfg_stock_locate  (cfg_stock_locate),
-        .in_valid          (s_itch_valid),
-        .in_ready          (s_itch_ready),
-        .in_data           (s_itch_data),
-        .in_keep           (s_itch_keep),
-        .in_last           (s_itch_last),
-        .out_valid         (parsed_valid),
-        .out_ready         (parsed_ready),
-        .out_evt           (parsed_evt),
-        .stat_msgs_parsed  (stat_msgs_parsed),
-        .stat_msgs_ignored (stat_msgs_ignored),
-        .stat_parse_errors (stat_parse_errors)
+        .clk                (clk),
+        .rst_n              (rst_n),
+        .cfg_filter_locate  (cfg_filter_locate),
+        .cfg_stock_locate   (cfg_stock_locate),
+        .in_valid           (s_itch_valid),
+        .in_ready           (s_itch_ready),
+        .in_data            (s_itch_data),
+        .in_keep            (s_itch_keep),
+        .in_last            (s_itch_last),
+        .out_valid          (parsed_valid),
+        .out_ready          (parsed_ready),
+        .out_evt            (parsed_evt),
+        .prefetch_valid     (prefetch_valid),
+        .prefetch_order_ref (prefetch_order_ref),
+        .stat_msgs_parsed   (stat_msgs_parsed),
+        .stat_msgs_ignored  (stat_msgs_ignored),
+        .stat_parse_errors  (stat_parse_errors)
     );
 
     // -------------------------------------------------------------------------
-    // Stage 2: Hardware Top-5 L2 Order Book + Order-ID Hash Table
+    // Stage 2: Hardware Top-5 L2 Order Book + Order-ID Hash Table + Victim CAM
     // -------------------------------------------------------------------------
     order_book #(
         .BOOK_DEPTH (BOOK_DEPTH),
         .HASH_BITS  (HASH_BITS)
     ) u_order_book (
-        .clk               (clk),
-        .rst_n             (rst_n),
-        .in_valid          (parsed_valid),
-        .in_ready          (parsed_ready),
-        .in_evt            (parsed_evt),
-        .out_valid         (snap_valid),
-        .out_ready         (snap_ready),
-        .out_snap          (snap_data),
-        .stat_book_updates (stat_book_updates),
-        .stat_order_misses (stat_order_misses),
-        .stat_table_full   (stat_table_full)
+        .clk                (clk),
+        .rst_n              (rst_n),
+        .in_valid           (parsed_valid),
+        .in_ready           (parsed_ready),
+        .in_evt             (parsed_evt),
+        .prefetch_valid     (prefetch_valid),
+        .prefetch_order_ref (prefetch_order_ref),
+        .out_valid          (snap_valid),
+        .out_ready          (snap_ready),
+        .out_snap           (snap_data),
+        .stat_book_updates  (stat_book_updates),
+        .stat_order_misses  (stat_order_misses),
+        .stat_table_full    (stat_table_full),
+        .stat_cut_through   (stat_cut_through),
+        .stat_vcam_spills   (stat_vcam_spills)
     );
 
     // -------------------------------------------------------------------------

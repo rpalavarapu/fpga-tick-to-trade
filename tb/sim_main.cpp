@@ -699,6 +699,61 @@ int main(int argc, char** argv) {
                                             frames, sim, 0, sim.current_strat_cfg());
         }
 
+        // ---------------------------------------------------------------------
+        // Test 6: Hash-Collision Victim CAM & Cut-Through Verification
+        // ---------------------------------------------------------------------
+        {
+            auto make_add = [](uint64_t ref, char side, uint32_t qty, uint32_t px) {
+                std::vector<uint8_t> m(36, 0);
+                m[0] = 'A';
+                m[2] = 1; // locate = 1
+                for (int i = 0; i < 8; ++i) m[11 + i] = static_cast<uint8_t>((ref >> (56 - 8 * i)) & 0xFF);
+                m[19] = static_cast<uint8_t>(side);
+                for (int i = 0; i < 4; ++i) m[20 + i] = static_cast<uint8_t>((qty >> (24 - 8 * i)) & 0xFF);
+                for (int i = 0; i < 4; ++i) m[32 + i] = static_cast<uint8_t>((px >> (24 - 8 * i)) & 0xFF);
+                return m;
+            };
+            auto make_del = [](uint64_t ref) {
+                std::vector<uint8_t> m(19, 0);
+                m[0] = 'D';
+                m[2] = 1;
+                for (int i = 0; i < 8; ++i) m[11 + i] = static_cast<uint8_t>((ref >> (56 - 8 * i)) & 0xFF);
+                return m;
+            };
+
+            // Inject 8 orders all hashing to set 0 (multiples of 512 with upper bits 0)
+            // First 4 fill the 4 hash ways; next 4 spill into the 16-entry Victim CAM!
+            std::vector<std::vector<uint8_t>> col_frames;
+            for (int k = 0; k < 8; ++k) {
+                uint64_t ref = static_cast<uint64_t>(k) * 512ULL;
+                // Wait: hash_order_ref XOR-folds 9-bit chunks, so (k << 9) ^ k has hash == 0!
+                ref = (static_cast<uint64_t>(k) << 9) | static_cast<uint64_t>(k);
+                col_frames.push_back(make_add(ref, (k % 2 == 0) ? 'B' : 'S', 100,
+                                              (k % 2 == 0) ? (1500000 - k * 100) : (1500500 + k * 100)));
+            }
+            for (int k = 0; k < 8; ++k) {
+                uint64_t ref = (static_cast<uint64_t>(k) << 9) | static_cast<uint64_t>(k);
+                col_frames.push_back(make_del(ref));
+            }
+
+            sim.set_default_config();
+            sim.reset();
+            sim.run_frames(col_frames);
+            all_ok &= verify_against_golden("Test 6: Hash-Collision Victim CAM",
+                                            col_frames, sim, 0, sim.current_strat_cfg());
+            if (sim.dut()->stat_vcam_spills != 4 || sim.dut()->stat_table_full != 0 ||
+                sim.dut()->stat_order_misses != 0 || sim.dut()->stat_cut_through == 0) {
+                std::cerr << "[FAIL] Test 6: vcam_spills=" << sim.dut()->stat_vcam_spills
+                          << " table_full=" << sim.dut()->stat_table_full
+                          << " misses=" << sim.dut()->stat_order_misses
+                          << " cut_through=" << sim.dut()->stat_cut_through << "\n";
+                all_ok = false;
+            } else {
+                std::cout << "       -> vcam_spills=" << sim.dut()->stat_vcam_spills
+                          << " cut_through_hits=" << sim.dut()->stat_cut_through << "\n";
+            }
+        }
+
         if (!all_ok) {
             std::cerr << "\nOVERALL VERIFICATION: FAILED\n";
             return 1;
