@@ -22,7 +22,7 @@ TB_INCS   := -I$(abspath tb/cpp_ref)
 VFLAGS    := --cc --exe --build -j 0 -Wall --top-module $(TOP_MOD) \
              -Irtl/pkg -CFLAGS "-std=c++17 -O3 $(TB_INCS)"
 
-.PHONY: all lint vectors sim wave bench clean
+.PHONY: all lint vectors sim wave bench synth clean
 
 all: lint sim
 
@@ -49,6 +49,16 @@ wave: vectors
 		$(RTL_SRCS) $(TB_SRCS) --Mdir $(OBJ_DIR)_wave
 	./$(OBJ_DIR)_wave/V$(TOP_MOD) --mode sim --vectors-dir $(VEC_DIR) --trace-file $(BUILD_DIR)/t2t_wave.vcd
 	@echo "Waveform written to $(BUILD_DIR)/t2t_wave.vcd"
+
+synth:
+	@if command -v vivado >/dev/null 2>&1; then \
+		vivado -mode batch -source synth/vivado_synth.tcl; \
+	elif command -v yosys >/dev/null 2>&1; then \
+		yosys -m slang -s synth/yosys_synth.ys; \
+	else \
+		echo "Neither vivado nor yosys found in PATH. Use synth/vivado_synth.tcl or synth/yosys_synth.ys on a synthesis host."; \
+		exit 1; \
+	fi
 
 clean:
 	rm -rf $(OBJ_DIR) $(OBJ_DIR)_wave $(BUILD_DIR) $(VEC_DIR)
