@@ -191,6 +191,7 @@ public:
         axil_write(0x00, ctrl);
         axil_write(0x08, c.half_spread);
         axil_write(0x0C, c.skew_q8);
+        axil_write(0x38, c.obi_weight_q8);
         axil_write(0x10, c.quote_size);
         axil_write(0x14, c.min_spread);
     }
@@ -950,6 +951,21 @@ int main(int argc, char** argv) {
             sim.run_frames(fuzz_frames, 100, true, 4242);
             all_ok &= verify_against_golden("Test 9: Constrained-Random Stress Fuzz (2k msgs + BP)",
                                             fuzz_frames, sim, 0, sim.current_strat_cfg());
+        }
+
+        // ---------------------------------------------------------------------
+        // Test 10: L2 Order Book Imbalance (OBI) Micro-Price Alpha
+        // ---------------------------------------------------------------------
+        {
+            sim.set_default_config();
+            sim.reset();
+            StrategyConfig sc = sim.current_strat_cfg();
+            sc.obi_weight_q8 = 512; // +200 ITCH units ($0.02) max micro-price skew
+            sim.set_strat_cfg(sc);
+            auto frames = load_itch_frames(vectors_dir + "/normal.itch");
+            sim.run_frames(frames);
+            all_ok &= verify_against_golden("Test 10: L2 OBI Micro-Price Alpha (weight=512)",
+                                            frames, sim, 0, sim.current_strat_cfg());
         }
 
         if (!all_ok) {
