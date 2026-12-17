@@ -71,15 +71,15 @@ Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages**
 
 | Metric | Clock Cycles | @ 250.0 MHz (4.0 ns) | @ 312.5 MHz (3.2 ns) |
 | :--- | :---: | :---: | :---: |
-| **Parser Latency** (`in_last` → `parsed_valid`) | 1 cyc | 4.00 ns | 3.20 ns |
+| **Parser Latency** (`in_last` → `parsed_valid`, 0-cyc cut-through) | **0 cyc** | **0.00 ns** | **0.00 ns** |
 | **Order Book Update** (`Add`/`Exec` cut-through) | **1 cyc** | **4.00 ns** | **3.20 ns** |
 | **Order Book Update** (`Delete`/`Cancel`/`Replace`) | 2 cyc | 8.00 ns | 6.40 ns |
 | **MM Strategy + Risk Gate** (fused fast-path to OUCH Beat 0) | **1 cyc** | **4.00 ns** | **3.20 ns** |
-| **First-Quote T2T Latency (Min / P50)** | **3 / 4 cyc** | **12.00 / 16.00 ns** | **9.60 / 12.80 ns** |
-| **First-Quote T2T Latency (Mean / StdDev)** | **4.51 / 2.58 cyc** | **18.04 / 10.32 ns** | **14.43 / 8.25 ns** |
-| **First-Quote T2T Latency (P99 / P99.9 / Max)** | 15 / 17 / 19 cyc | 60.00 / 68.00 / 76.00 ns | 48.00 / 54.40 / 60.80 ns |
+| **First-Quote T2T Latency (Min / P50)** | **2 / 3 cyc** | **8.00 / 12.00 ns** | **6.40 / 9.60 ns** |
+| **First-Quote T2T Latency (Mean / StdDev)** | **3.51 / 2.58 cyc** | **14.04 / 10.32 ns** | **11.23 / 8.25 ns** |
+| **First-Quote T2T Latency (P99 / P99.9 / Max)** | 14 / 16 / 18 cyc | 56.00 / 64.00 / 72.00 ns | 44.80 / 51.20 / 57.60 ns |
 | **Sustained Throughput** (`bench.itch`, zero-bubble) | 8 B/cyc | 14.58 Gbps / 59.09 MMPS | **18.23 Gbps / 73.86 MMPS** |
-| **Projected 25G Board Wire-to-Wire** (+105 ns PCS/MAC) | — | — | **114.60 ns (Min) / 117.80 ns (P50) / 153.00 ns (P99)** |
+| **Projected 25G Board Wire-to-Wire** (+105 ns PCS/MAC) | — | — | **111.40 ns (Min) / 114.60 ns (P50) / 149.80 ns (P99)** |
 
 <details>
 <summary>Full Quant-Standard Benchmark Profile (<code>make bench</code>)</summary>
@@ -88,15 +88,15 @@ Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages**
 Messages / Beats / Bytes : 10021 msgs | 42398 beats | 309177 bytes
 OUCH Orders Emitted      : 910 (455 quote-pair reactions)
 Sustained @ 312.5 MHz    : 18.23 Gbps | 73.86 MMPS (zero-bubble line rate)
-First-Quote T2T (Cycles) : min=3 p50=4 avg=4.51 p90=9 p95=9 p99=15 p99.9=17 max=19
+First-Quote T2T (Cycles) : min=2 p50=3 avg=3.51 p90=8 p95=8 p99=14 p99.9=16 max=18
 Jitter (StdDev / P99-P50): 2.58 cyc (8.25 ns) | tail=11 cyc (35.20 ns)
 
 Per-Opcode First-Quote T2T Breakdown (@ 312.5 MHz):
-  ITCH 'A' : n=208 | min=3 cyc ( 9.60 ns) | p50=3 cyc | avg=4.63 cyc | p99=15 cyc
-  ITCH 'E' : n= 73 | min=3 cyc ( 9.60 ns) | p50=3 cyc | avg=3.79 cyc | p99=10 cyc
-  ITCH 'X' : n= 43 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.88 cyc | p99=17 cyc
-  ITCH 'D' : n= 82 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.72 cyc | p99=11 cyc
-  ITCH 'U' : n= 49 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.39 cyc | p99= 8 cyc
+  ITCH 'A' : n=208 | min=2 cyc (6.40 ns) | p50=2 cyc | avg=3.63 cyc | p99=14 cyc
+  ITCH 'E' : n= 73 | min=2 cyc (6.40 ns) | p50=2 cyc | avg=2.79 cyc | p99= 9 cyc
+  ITCH 'X' : n= 43 | min=3 cyc (9.60 ns) | p50=3 cyc | avg=3.88 cyc | p99=16 cyc
+  ITCH 'D' : n= 82 | min=3 cyc (9.60 ns) | p50=3 cyc | avg=3.72 cyc | p99=10 cyc
+  ITCH 'U' : n= 49 | min=3 cyc (9.60 ns) | p50=3 cyc | avg=3.39 cyc | p99= 7 cyc
 ```
 
 </details>
@@ -120,7 +120,7 @@ All RTL modules lint cleanly under `verilator --lint-only -Wall` with **0 warnin
 | **Test 4d: Kill-Switch Latch & Clear** | Latches on `cfg_kill_switch`, blocks all quotes (`82` rejected), clears on `cfg_kill_clear` | **PASS** |
 | **Test 5: Random OUCH Backpressure** | Pseudo-random `m_ouch_ready` stalls across 821 ITCH messages with zero dropped beats | **PASS** |
 | **Test 6: Hash-Collision Victim CAM** | Forces 8 orders into set 0 (`4` Victim CAM spills, `8` cut-through hits, `0` drops) | **PASS** |
-| **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=3 cyc`, `hw_max=9 cyc`) | **PASS** |
+| **Test 7: AXI4-Lite CSR & HW Timestamping** | Verifies runtime CSR reads/writes & hardware latency registers (`hw_min=2 cyc`, `hw_max=8 cyc`) | **PASS** |
 | **Test 8: MoldUDP64 Multi-Message UDP RX** | Unaligned multi-message UDP depacketizer + sequence gap detection (`11` msgs, `1` gap) | **PASS** |
 | **Test 9: Constrained-Random Stress Fuzz** | 2,000-msg fuzz (hash collisions, unknown refs, crosses, random OUCH backpressure + SVA `--assert`) | **PASS** |
 | **Test 10: L2 OBI Micro-Price Alpha** | Zero-divider reciprocal-LUT OBI skew (`weight=512`, `312` OUCH orders) bit-exact vs C++ reference | **PASS** |
