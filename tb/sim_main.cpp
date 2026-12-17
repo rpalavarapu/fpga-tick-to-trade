@@ -940,6 +940,18 @@ int main(int argc, char** argv) {
             }
         }
 
+        // ---------------------------------------------------------------------
+        // Test 9: Constrained-Random Stress Fuzzing (2,000 msgs + Backpressure)
+        // ---------------------------------------------------------------------
+        {
+            sim.set_default_config();
+            sim.reset();
+            auto fuzz_frames = load_itch_frames(vectors_dir + "/fuzz.itch");
+            sim.run_frames(fuzz_frames, 100, true, 4242);
+            all_ok &= verify_against_golden("Test 9: Constrained-Random Stress Fuzz (2k msgs + BP)",
+                                            fuzz_frames, sim, 0, sim.current_strat_cfg());
+        }
+
         if (!all_ok) {
             std::cerr << "\nOVERALL VERIFICATION: FAILED\n";
             return 1;
