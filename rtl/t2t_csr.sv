@@ -39,6 +39,7 @@ module t2t_csr (
     output logic [15:0]        cfg_stock_locate,
     output logic [31:0]        cfg_half_spread,
     output logic [15:0]        cfg_skew_q8,
+    output logic [15:0]        cfg_obi_weight_q8,
     output logic [31:0]        cfg_quote_size,
     output logic [31:0]        cfg_min_spread,
     output logic [31:0]        cfg_max_order_size,
@@ -105,6 +106,7 @@ module t2t_csr (
             cfg_stock_locate        <= 16'd1;
             cfg_half_spread         <= 32'd100;
             cfg_skew_q8             <= 16'd256;
+            cfg_obi_weight_q8       <= 16'd0;
             cfg_quote_size          <= 32'd50;
             cfg_min_spread          <= 32'd0;
             cfg_max_order_size      <= 32'd500;
@@ -173,6 +175,7 @@ module t2t_csr (
                         cfg_pos_set_valid <= 1'b1;
                         cfg_pos_set_val   <= $signed(wr_data);
                     end
+                    8'h38: cfg_obi_weight_q8 <= wr_data[15:0];
                     default: ;
                 endcase
             end
@@ -195,6 +198,7 @@ module t2t_csr (
                     8'h28: s_axil_rdata <= cfg_symbol[63:32];
                     8'h2C: s_axil_rdata <= cfg_symbol[31:0];
                     8'h30: s_axil_rdata <= cfg_time_in_force;
+                    8'h38: s_axil_rdata <= {16'd0, cfg_obi_weight_q8};
                     8'h40: s_axil_rdata <= {30'd0, obs_snap_crossed, obs_kill_latched};
                     8'h44: s_axil_rdata <= $unsigned(net_position_i);
                     8'h48: s_axil_rdata <= stat_msgs_parsed;

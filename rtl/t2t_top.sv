@@ -49,6 +49,7 @@ module t2t_top
     input  logic                 cfg_emit_on_change_only,
     input  logic [31:0]          cfg_half_spread,
     input  logic [15:0]          cfg_skew_q8,
+    input  logic [15:0]          cfg_obi_weight_q8,
     input  logic [31:0]          cfg_quote_size,
     input  logic [31:0]          cfg_min_spread,
 
@@ -191,6 +192,7 @@ module t2t_top
         .cfg_emit_on_change_only (cfg_emit_on_change_only),
         .cfg_half_spread         (cfg_half_spread),
         .cfg_skew_q8             (cfg_skew_q8),
+        .cfg_obi_weight_q8       (cfg_obi_weight_q8),
         .cfg_quote_size          (cfg_quote_size),
         .cfg_min_spread          (cfg_min_spread),
         .net_position            (net_position),

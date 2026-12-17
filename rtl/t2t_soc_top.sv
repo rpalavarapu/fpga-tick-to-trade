@@ -91,6 +91,7 @@ module t2t_soc_top #(
     logic [15:0]        cfg_stock_locate;
     logic [31:0]        cfg_half_spread;
     logic [15:0]        cfg_skew_q8;
+    logic [15:0]        cfg_obi_weight_q8;
     logic [31:0]        cfg_quote_size;
     logic [31:0]        cfg_min_spread;
     logic [31:0]        cfg_max_order_size;
@@ -246,6 +247,7 @@ module t2t_soc_top #(
         .cfg_stock_locate        (cfg_stock_locate),
         .cfg_half_spread         (cfg_half_spread),
         .cfg_skew_q8             (cfg_skew_q8),
+        .cfg_obi_weight_q8       (cfg_obi_weight_q8),
         .cfg_quote_size          (cfg_quote_size),
         .cfg_min_spread          (cfg_min_spread),
         .cfg_max_order_size      (cfg_max_order_size),
@@ -309,6 +311,7 @@ module t2t_soc_top #(
         .cfg_emit_on_change_only (cfg_emit_on_change_only),
         .cfg_half_spread         (cfg_half_spread),
         .cfg_skew_q8             (cfg_skew_q8),
+        .cfg_obi_weight_q8       (cfg_obi_weight_q8),
         .cfg_quote_size          (cfg_quote_size),
         .cfg_min_spread          (cfg_min_spread),
         .cfg_kill_switch         (cfg_kill_switch),
