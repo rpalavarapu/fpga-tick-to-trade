@@ -327,6 +327,7 @@ struct StrategyConfig {
     bool emit_on_change_only = true;
     uint32_t half_spread = 100;
     uint16_t skew_q8 = 256;
+    uint16_t obi_weight_q8 = 0;
     uint32_t quote_size = 50;
     uint32_t min_spread = 0;
 };
@@ -373,11 +374,37 @@ public:
         int64_t skew_prod = static_cast<int64_t>(net_position) *
                             static_cast<int64_t>(cfg.skew_q8);
         // Exact arithmetic right shift matching SV signed >>> 8
-        int64_t skew_px = (skew_prod >= 0) ? (skew_prod >> 8)
-                                           : -((-skew_prod + 255) >> 8);
+        auto arshift = [](int64_t val, int sh) -> int64_t {
+            if (sh <= 0) return val;
+            int64_t mask = (1LL << sh) - 1;
+            return (val >= 0) ? (val >> sh) : -((-val + mask) >> sh);
+        };
+        int64_t skew_px = arshift(skew_prod, 8);
 
-        int64_t bid_s = static_cast<int64_t>(mid) - static_cast<int64_t>(cfg.half_spread) - skew_px;
-        int64_t ask_s = static_cast<int64_t>(mid) + static_cast<int64_t>(cfg.half_spread) - skew_px;
+        // Bit-exact L2 OBI Micro-Price Alpha matching mm_strategy.sv LUT
+        static constexpr uint16_t RECIP_Q12[32] = {
+            0, 4096, 2048, 1365, 1024, 819, 682, 585,
+            512, 455, 409, 372, 341, 315, 292, 273,
+            256, 240, 227, 215, 204, 195, 186, 178,
+            170, 163, 157, 151, 146, 141, 136, 132
+        };
+        uint64_t tot_qty = static_cast<uint64_t>(snap.best_bid_qty) +
+                           static_cast<uint64_t>(snap.best_ask_qty);
+        int64_t diff_qty = static_cast<int64_t>(snap.best_bid_qty) -
+                           static_cast<int64_t>(snap.best_ask_qty);
+        int msb = 0;
+        for (int b = 0; b < 33; ++b) {
+            if ((tot_qty >> b) & 1ULL) msb = b;
+        }
+        int norm_shift = (msb >= 4) ? (msb - 4) : 0;
+        uint32_t den_5b = static_cast<uint32_t>((tot_qty >> norm_shift) & 0x1FULL);
+        int64_t diff_scaled = arshift(diff_qty, norm_shift);
+        int64_t obi_prod = diff_scaled * static_cast<int64_t>(RECIP_Q12[den_5b]);
+        int64_t obi_q8 = arshift(obi_prod, 4);
+        int64_t obi_skew_px = arshift(obi_q8 * static_cast<int64_t>(cfg.obi_weight_q8), 8);
+
+        int64_t bid_s = static_cast<int64_t>(mid) - static_cast<int64_t>(cfg.half_spread) - skew_px + obi_skew_px;
+        int64_t ask_s = static_cast<int64_t>(mid) + static_cast<int64_t>(cfg.half_spread) - skew_px + obi_skew_px;
 
         bool quotes_valid = (bid_s > 0) &&
                             (ask_s > bid_s) &&
