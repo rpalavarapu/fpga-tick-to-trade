@@ -76,9 +76,30 @@ Measured in **Verilator 5.054** (`make bench`) over **10,021 ITCH 5.0 messages**
 | **Order Book Update** (`Delete`/`Cancel`/`Replace`) | 2 cyc | 8.00 ns | 6.40 ns |
 | **MM Strategy + Risk Gate** (fused fast-path to OUCH Beat 0) | **1 cyc** | **4.00 ns** | **3.20 ns** |
 | **First-Quote T2T Latency (Min / P50)** | **3 / 4 cyc** | **12.00 / 16.00 ns** | **9.60 / 12.80 ns** |
-| **First-Quote T2T Latency (Mean)** | **4.51 cyc** | **18.04 ns** | **14.43 ns** |
-| **First-Quote T2T Latency (P99 / Max)** | 15 / 19 cyc | 60.00 / 76.00 ns | 48.00 / 60.80 ns |
-| **64-bit Streaming Line Rate** (zero-bubble) | 8 B/cyc | 16.0 Gbps | 20.0 Gbps |
+| **First-Quote T2T Latency (Mean / StdDev)** | **4.51 / 2.58 cyc** | **18.04 / 10.32 ns** | **14.43 / 8.25 ns** |
+| **First-Quote T2T Latency (P99 / P99.9 / Max)** | 15 / 17 / 19 cyc | 60.00 / 68.00 / 76.00 ns | 48.00 / 54.40 / 60.80 ns |
+| **Sustained Throughput** (`bench.itch`, zero-bubble) | 8 B/cyc | 14.58 Gbps / 59.09 MMPS | **18.23 Gbps / 73.86 MMPS** |
+| **Projected 25G Board Wire-to-Wire** (+105 ns PCS/MAC) | — | — | **114.60 ns (Min) / 117.80 ns (P50) / 153.00 ns (P99)** |
+
+<details>
+<summary>Full Quant-Standard Benchmark Profile (<code>make bench</code>)</summary>
+
+```text
+Messages / Beats / Bytes : 10021 msgs | 42398 beats | 309177 bytes
+OUCH Orders Emitted      : 910 (455 quote-pair reactions)
+Sustained @ 312.5 MHz    : 18.23 Gbps | 73.86 MMPS (zero-bubble line rate)
+First-Quote T2T (Cycles) : min=3 p50=4 avg=4.51 p90=9 p95=9 p99=15 p99.9=17 max=19
+Jitter (StdDev / P99-P50): 2.58 cyc (8.25 ns) | tail=11 cyc (35.20 ns)
+
+Per-Opcode First-Quote T2T Breakdown (@ 312.5 MHz):
+  ITCH 'A' : n=208 | min=3 cyc ( 9.60 ns) | p50=3 cyc | avg=4.63 cyc | p99=15 cyc
+  ITCH 'E' : n= 73 | min=3 cyc ( 9.60 ns) | p50=3 cyc | avg=3.79 cyc | p99=10 cyc
+  ITCH 'X' : n= 43 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.88 cyc | p99=17 cyc
+  ITCH 'D' : n= 82 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.72 cyc | p99=11 cyc
+  ITCH 'U' : n= 49 | min=4 cyc (12.80 ns) | p50=4 cyc | avg=4.39 cyc | p99= 8 cyc
+```
+
+</details>
 
 *Note: P99/Max reflects queueing behind serialization of a preceding 5-beat OUCH Enter Order frame when consecutive ticks both trigger BBO updates.*
 
