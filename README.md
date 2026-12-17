@@ -125,6 +125,10 @@ fpga-tick-to-trade/
 │   │   └── golden_book.hpp   # C++17 golden reference order book, strategy, & OUCH decoder
 │   ├── sim_main.cpp          # Verilator C++ testbench driver, scoreboard & profiler
 │   └── gen_ticks.py          # Synthetic ITCH 5.0 binary tick stream generator
+├── synth/
+│   ├── t2t_constraints.xdc   # 312.5 MHz (3.2 ns) UltraScale+ timing constraints
+│   ├── vivado_synth.tcl      # Vivado non-project OOC synthesis & PnR report script
+│   └── yosys_synth.ys        # Open-source Yosys + slang UltraScale+ synthesis script
 ├── .github/workflows/
 │   └── ci.yml                # GitHub Actions CI (`make lint`, `make sim`, `make bench`)
 ├── Makefile                  # Targets: `lint`, `sim`, `wave`, `bench`, `clean`
@@ -156,6 +160,9 @@ make bench
 # 4. Generate VCD waveforms (build/t2t_wave.vcd)
 make wave
 
-# 5. Remove build artifacts and generated vectors
+# 5. Run FPGA synthesis & timing closure (Vivado or Yosys+slang)
+make synth
+
+# 6. Remove build artifacts and generated vectors
 make clean
 ```
