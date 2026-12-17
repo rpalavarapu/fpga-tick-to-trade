@@ -690,9 +690,10 @@ void print_latency_report(
     }
 
     // Latency Histogram
-    uint64_t b3 = 0, b4 = 0, b5 = 0, b6_10 = 0, b11_15 = 0, b16p = 0;
+    uint64_t b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6_10 = 0, b11_15 = 0, b16p = 0;
     for (uint64_t v : first_quote_lat) {
-        if (v == 3) b3++;
+        if (v <= 2) b2++;
+        else if (v == 3) b3++;
         else if (v == 4) b4++;
         else if (v == 5) b5++;
         else if (v <= 10) b6_10++;
@@ -705,6 +706,7 @@ void print_latency_report(
     };
     std::cout << "-------------------------------------------------------------------------\n";
     std::cout << "First-Quote T2T Histogram (n=" << st1.count << "):\n";
+    std::cout << "   2 cyc ( 6.4 ns) : " << std::setw(4) << b2     << " | " << bar(b2) << "\n";
     std::cout << "   3 cyc ( 9.6 ns) : " << std::setw(4) << b3     << " | " << bar(b3) << "\n";
     std::cout << "   4 cyc (12.8 ns) : " << std::setw(4) << b4     << " | " << bar(b4) << "\n";
     std::cout << "   5 cyc (16.0 ns) : " << std::setw(4) << b5     << " | " << bar(b5) << "\n";
