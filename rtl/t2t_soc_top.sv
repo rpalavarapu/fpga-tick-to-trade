@@ -348,4 +348,27 @@ module t2t_soc_top #(
         .stat_rejected_rate      (stat_rejected_rate)
     );
 
+`ifdef VERILATOR
+    t2t_assertions #(
+        .BOOK_DEPTH (BOOK_DEPTH)
+    ) u_t2t_assertions (
+        .clk                (clk),
+        .rst_n              (rst_n),
+        .m_ouch_valid       (m_ouch_valid),
+        .m_ouch_ready       (m_ouch_ready),
+        .m_ouch_data        (m_ouch_data),
+        .m_ouch_keep        (m_ouch_keep),
+        .m_ouch_last        (m_ouch_last),
+        .obs_kill_latched   (obs_kill_latched),
+        .obs_snap_valid     (obs_snap_valid),
+        .obs_snap_crossed   (obs_snap_crossed),
+        .obs_best_bid_valid (obs_best_bid_valid),
+        .obs_best_bid_price (obs_best_bid_price),
+        .obs_best_ask_valid (obs_best_ask_valid),
+        .obs_best_ask_price (obs_best_ask_price),
+        .bid_levels         (u_t2t_top.u_order_book.bid_levels),
+        .ask_levels         (u_t2t_top.u_order_book.ask_levels)
+    );
+`endif
+
 endmodule : t2t_soc_top
