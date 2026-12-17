@@ -1,0 +1,23 @@
+#-------------------------------------------------------------------------------
+# File        : yosys_synth.ys
+# Description : Open-source Yosys synthesis script (via yosys-slang or sv2v)
+#               targeting Xilinx UltraScale+ (xcup) for resource estimation.
+# Usage       : yosys -s synth/yosys_synth.ys
+#-------------------------------------------------------------------------------
+
+# Requires yosys-slang plugin for full SystemVerilog package/struct support:
+#   yosys -m slang -s synth/yosys_synth.ys
+read_slang --top t2t_soc_top -I rtl/pkg \
+    rtl/pkg/itch_pkg.sv \
+    rtl/pkg/ouch_pkg.sv \
+    rtl/itch_parser.sv \
+    rtl/order_book.sv \
+    rtl/mm_strategy.sv \
+    rtl/risk_gate.sv \
+    rtl/t2t_top.sv \
+    rtl/moldudp64_rx.sv \
+    rtl/t2t_csr.sv \
+    rtl/t2t_soc_top.sv
+
+synth_xilinx -family xcup -top t2t_soc_top
+stat
