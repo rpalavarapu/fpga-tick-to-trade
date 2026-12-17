@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
@@ -44,8 +45,12 @@ struct LatencyStats {
     uint64_t min_cyc = UINT64_MAX;
     uint64_t max_cyc = 0;
     double avg_cyc = 0.0;
+    double stddev_cyc = 0.0;
     uint64_t p50_cyc = 0;
+    uint64_t p90_cyc = 0;
+    uint64_t p95_cyc = 0;
     uint64_t p99_cyc = 0;
+    uint64_t p999_cyc = 0;
 };
 
 LatencyStats compute_latency_stats(std::vector<uint64_t> samples) {
@@ -57,10 +62,23 @@ LatencyStats compute_latency_stats(std::vector<uint64_t> samples) {
     st.max_cyc = samples.back();
     double sum = std::accumulate(samples.begin(), samples.end(), 0.0);
     st.avg_cyc = sum / static_cast<double>(samples.size());
-    st.p50_cyc = samples[samples.size() / 2];
-    size_t p99_idx = (samples.size() * 99) / 100;
-    if (p99_idx >= samples.size()) p99_idx = samples.size() - 1;
-    st.p99_cyc = samples[p99_idx];
+
+    double var = 0.0;
+    for (uint64_t v : samples) {
+        double d = static_cast<double>(v) - st.avg_cyc;
+        var += d * d;
+    }
+    st.stddev_cyc = std::sqrt(var / static_cast<double>(samples.size()));
+
+    auto pct = [&](double p) -> uint64_t {
+        size_t idx = static_cast<size_t>((p / 100.0) * static_cast<double>(samples.size() - 1));
+        return samples[idx];
+    };
+    st.p50_cyc  = pct(50.0);
+    st.p90_cyc  = pct(90.0);
+    st.p95_cyc  = pct(95.0);
+    st.p99_cyc  = pct(99.0);
+    st.p999_cyc = pct(99.9);
     return st;
 }
 
@@ -586,9 +604,15 @@ bool verify_against_golden(
     return true;
 }
 
-void print_latency_report(const std::string& label, const T2TSimHarness& sim, double wall_sec) {
+void print_latency_report(
+    const std::string& label,
+    const T2TSimHarness& sim,
+    const std::vector<std::vector<uint8_t>>& frames,
+    double wall_sec
+) {
     std::vector<uint64_t> first_quote_lat;
     std::vector<uint64_t> all_quote_lat;
+    std::unordered_map<char, std::vector<uint64_t>> by_opcode;
     uint64_t last_seen_seq = UINT64_MAX;
 
     const auto& rx_map = sim.rx_end_cycle();
@@ -599,6 +623,11 @@ void print_latency_report(const std::string& label, const T2TSimHarness& sim, do
         all_quote_lat.push_back(lat);
         if (cap.rx_seq_id != last_seen_seq) {
             first_quote_lat.push_back(lat);
+            if (cap.rx_seq_id < frames.size() && !frames[cap.rx_seq_id].empty()) {
+                char op = static_cast<char>(frames[cap.rx_seq_id][0]);
+                if (op == 'F') op = 'A';
+                by_opcode[op].push_back(lat);
+            }
             last_seen_seq = cap.rx_seq_id;
         }
     }
@@ -608,34 +637,91 @@ void print_latency_report(const std::string& label, const T2TSimHarness& sim, do
 
     constexpr double FREQ_250_MHZ_NS = 4.0;
     constexpr double FREQ_312_MHZ_NS = 3.2;
+    double active_time_312_s = static_cast<double>(sim.total_beats()) * 3.2e-9;
+    double gbps_312 = (static_cast<double>(sim.total_itch_bytes()) * 8.0) / active_time_312_s / 1e9;
+    double mmps_312 = (static_cast<double>(frames.size()) / active_time_312_s) / 1e6;
 
     std::cout << "\n==================== " << label << " ====================\n";
-    std::cout << "Total Simulation Cycles : " << sim.cycle() << "\n";
-    std::cout << "ITCH Beats / Bytes      : " << sim.total_beats() << " beats ("
-              << sim.total_itch_bytes() << " bytes)\n";
-    std::cout << "OUCH Orders Emitted     : " << sim.captured_ouch().size() << "\n";
-    std::cout << "First-Quote T2T (Bid)   : count=" << st1.count
-              << " min=" << st1.min_cyc << " cyc"
-              << " p50=" << st1.p50_cyc << " cyc"
-              << " avg=" << std::fixed << std::setprecision(2) << st1.avg_cyc << " cyc"
-              << " p99=" << st1.p99_cyc << " cyc"
-              << " max=" << st1.max_cyc << " cyc\n";
-    std::cout << "  @ 250.0 MHz (4.0 ns)  : min=" << (st1.min_cyc * FREQ_250_MHZ_NS)
-              << " ns | avg=" << (st1.avg_cyc * FREQ_250_MHZ_NS)
-              << " ns | p99=" << (st1.p99_cyc * FREQ_250_MHZ_NS) << " ns\n";
-    std::cout << "  @ 312.5 MHz (3.2 ns)  : min=" << (st1.min_cyc * FREQ_312_MHZ_NS)
-              << " ns | avg=" << (st1.avg_cyc * FREQ_312_MHZ_NS)
-              << " ns | p99=" << (st1.p99_cyc * FREQ_312_MHZ_NS) << " ns\n";
-    std::cout << "All-Orders T2T (Bid+Ask): min=" << st_all.min_cyc
+    std::cout << "Messages / Beats / Bytes : " << frames.size() << " msgs | "
+              << sim.total_beats() << " beats | " << sim.total_itch_bytes() << " bytes\n";
+    std::cout << "OUCH Orders Emitted      : " << sim.captured_ouch().size()
+              << " (" << st1.count << " quote-pair reactions)\n";
+    std::cout << "Sustained @ 312.5 MHz    : " << std::fixed << std::setprecision(2)
+              << gbps_312 << " Gbps | " << mmps_312 << " MMPS (zero-bubble line rate)\n";
+    std::cout << "-------------------------------------------------------------------------\n";
+    std::cout << "First-Quote T2T (Cycles) : min=" << st1.min_cyc
+              << " p50=" << st1.p50_cyc
+              << " avg=" << st1.avg_cyc
+              << " p90=" << st1.p90_cyc
+              << " p95=" << st1.p95_cyc
+              << " p99=" << st1.p99_cyc
+              << " p99.9=" << st1.p999_cyc
+              << " max=" << st1.max_cyc << "\n";
+    std::cout << "Jitter (StdDev / P99-P50): " << st1.stddev_cyc << " cyc ("
+              << (st1.stddev_cyc * FREQ_312_MHZ_NS) << " ns) | tail="
+              << (st1.p99_cyc - st1.p50_cyc) << " cyc ("
+              << ((st1.p99_cyc - st1.p50_cyc) * FREQ_312_MHZ_NS) << " ns)\n";
+    std::cout << "Core T2T @ 250.0 MHz     : min=" << (st1.min_cyc * FREQ_250_MHZ_NS)
+              << " ns | p50=" << (st1.p50_cyc * FREQ_250_MHZ_NS)
+              << " ns | p99=" << (st1.p99_cyc * FREQ_250_MHZ_NS)
+              << " ns | max=" << (st1.max_cyc * FREQ_250_MHZ_NS) << " ns\n";
+    std::cout << "Core T2T @ 312.5 MHz     : min=" << (st1.min_cyc * FREQ_312_MHZ_NS)
+              << " ns | p50=" << (st1.p50_cyc * FREQ_312_MHZ_NS)
+              << " ns | p99=" << (st1.p99_cyc * FREQ_312_MHZ_NS)
+              << " ns | max=" << (st1.max_cyc * FREQ_312_MHZ_NS) << " ns\n";
+    std::cout << "All-Orders T2T (Bid+Ask) : min=" << st_all.min_cyc
               << " p50=" << st_all.p50_cyc
-              << " avg=" << std::setprecision(2) << st_all.avg_cyc
+              << " avg=" << st_all.avg_cyc
+              << " p99=" << st_all.p99_cyc
               << " max=" << st_all.max_cyc << " cyc\n";
+
+    std::cout << "-------------------------------------------------------------------------\n";
+    std::cout << "Per-Opcode First-Quote T2T Breakdown (@ 312.5 MHz):\n";
+    for (char op : {'A', 'E', 'X', 'D', 'U'}) {
+        auto it = by_opcode.find(op);
+        if (it == by_opcode.end() || it->second.empty()) continue;
+        auto ost = compute_latency_stats(it->second);
+        std::cout << "  ITCH '" << op << "' : n=" << std::setw(3) << ost.count
+                  << " | min=" << ost.min_cyc << " cyc (" << (ost.min_cyc * FREQ_312_MHZ_NS) << " ns)"
+                  << " | p50=" << ost.p50_cyc << " cyc"
+                  << " | avg=" << ost.avg_cyc << " cyc"
+                  << " | p99=" << ost.p99_cyc << " cyc"
+                  << " | max=" << ost.max_cyc << " cyc\n";
+    }
+
+    // Latency Histogram
+    uint64_t b3 = 0, b4 = 0, b5 = 0, b6_10 = 0, b11_15 = 0, b16p = 0;
+    for (uint64_t v : first_quote_lat) {
+        if (v == 3) b3++;
+        else if (v == 4) b4++;
+        else if (v == 5) b5++;
+        else if (v <= 10) b6_10++;
+        else if (v <= 15) b11_15++;
+        else b16p++;
+    }
+    auto bar = [&](uint64_t c) {
+        size_t len = st1.count ? static_cast<size_t>((c * 30) / st1.count) : 0;
+        return std::string(len, '#');
+    };
+    std::cout << "-------------------------------------------------------------------------\n";
+    std::cout << "First-Quote T2T Histogram (n=" << st1.count << "):\n";
+    std::cout << "   3 cyc ( 9.6 ns) : " << std::setw(4) << b3     << " | " << bar(b3) << "\n";
+    std::cout << "   4 cyc (12.8 ns) : " << std::setw(4) << b4     << " | " << bar(b4) << "\n";
+    std::cout << "   5 cyc (16.0 ns) : " << std::setw(4) << b5     << " | " << bar(b5) << "\n";
+    std::cout << "  6-10 cyc         : " << std::setw(4) << b6_10  << " | " << bar(b6_10) << "\n";
+    std::cout << " 11-15 cyc         : " << std::setw(4) << b11_15 << " | " << bar(b11_15) << "\n";
+    std::cout << "   16+ cyc         : " << std::setw(4) << b16p   << " | " << bar(b16p) << "\n";
+    std::cout << "-------------------------------------------------------------------------\n";
+    std::cout << "Projected 25G Board Wire-to-Wire (+105 ns PCS/MAC RX+TX budget):\n";
+    std::cout << "  Min=" << (105.0 + st1.min_cyc * FREQ_312_MHZ_NS)
+              << " ns | P50=" << (105.0 + st1.p50_cyc * FREQ_312_MHZ_NS)
+              << " ns | P99=" << (105.0 + st1.p99_cyc * FREQ_312_MHZ_NS) << " ns\n";
     if (wall_sec > 0.0) {
         double kcyc_s = (static_cast<double>(sim.cycle()) / wall_sec) / 1000.0;
-        std::cout << "Verilator Wall Time     : " << std::setprecision(3) << wall_sec
+        std::cout << "Verilator Wall Time      : " << std::setprecision(3) << wall_sec
                   << " s (" << std::setprecision(1) << kcyc_s << " kcycles/sec)\n";
     }
-    std::cout << "================================================================\n";
+    std::cout << "=========================================================================\n";
 }
 
 } // namespace
@@ -990,7 +1076,7 @@ int main(int argc, char** argv) {
                                    frames, sim, 0, sim.current_strat_cfg())) {
             return 1;
         }
-        print_latency_report("FPGA T2T Benchmark Profile", sim, wall_sec);
+        print_latency_report("Quant-Standard FPGA T2T Benchmark Profile", sim, frames, wall_sec);
         return 0;
     }
 
