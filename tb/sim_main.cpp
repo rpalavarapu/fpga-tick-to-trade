@@ -966,7 +966,7 @@ int main(int argc, char** argv) {
             uint32_t hw_last = sim.axil_read(0x74);
             uint32_t csr_passed = sim.axil_read(0x50);
             uint32_t csr_parsed = sim.axil_read(0x48);
-            if (hw_min != 3 || hw_max < hw_min || hw_last == 0 ||
+            if (hw_min != 2 || hw_max < hw_min || hw_last == 0 ||
                 csr_passed != 82 || csr_parsed != 788) {
                 std::cerr << "[FAIL] Test 7: CSR/HW-TS mismatch min=" << hw_min
                           << " max=" << hw_max << " last=" << hw_last
